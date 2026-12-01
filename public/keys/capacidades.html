@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mont Keys · Capacidades del dispositivo</title>
+<style>
+:root{--bg:#0d0f15;--panel:#161a24;--line:#2a3142;--fg:#eef1f7;--muted:#9aa3b5;--ok:#5fd08a;--warn:#ffcb5c;--bad:#ff6b6b;--accent:#ffd56e}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 -apple-system,Segoe UI,Roboto,sans-serif;padding:16px;max-width:760px;margin:auto}
+h1{font-size:22px;margin:4px 0}p.muted{color:var(--muted);margin:4px 0 14px}
+button{font:600 16px inherit;padding:14px 18px;border-radius:14px;border:0;background:var(--accent);color:#1a1405;width:100%;margin:6px 0}
+button.sec{background:var(--panel);color:var(--fg);border:1px solid var(--line)}
+.row{display:grid;grid-template-columns:28px 1fr auto;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}
+.row b{font-weight:600}.row small{display:block;color:var(--muted);font-size:12.5px}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden;margin:12px 0}
+.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.ic{font-size:18px;text-align:center}.val{font:600 13px ui-monospace,monospace;color:var(--muted);text-align:right;max-width:46vw;overflow-wrap:anywhere}
+.sum{padding:14px;border-radius:16px;margin:12px 0;font-weight:600}
+textarea{width:100%;height:140px;background:#07080c;color:var(--muted);border:1px solid var(--line);border-radius:12px;padding:10px;font:12px ui-monospace,monospace}
+</style></head><body>
+<h1>Mont Keys · ¿Qué puede hacer este dispositivo?</h1>
+<p class="muted">Prueba técnica para preparar la exportación de vídeo y audio. No graba nada ni envía datos: todo ocurre en este móvil. Tarda unos 20 segundos.</p>
+<button id="go">Empezar la prueba</button>
+<div id="sum"></div>
+<div class="box" id="list"></div>
+<button class="sec" id="copy" hidden>Copiar los resultados para enviarlos</button>
+<textarea id="raw" hidden readonly></textarea>
+<script>
+const $=s=>document.querySelector(s), R={dispositivo:{ua:navigator.userAgent,plataforma:navigator.platform,nucleos:navigator.hardwareConcurrency||null,memoriaGB:navigator.deviceMemory||null,pantalla:[screen.width,screen.height,devicePixelRatio]},pruebas:{}};
+function fila(clave,nombre,estado,valor,nota){R.pruebas[clave]={estado,valor,nota:nota||''};const ic={ok:'✅',warn:'⚠️',bad:'❌'}[estado];
+  $('#list').insertAdjacentHTML('beforeend',`<div class="row"><span class="ic">${ic}</span><span><b>${nombre}</b>${nota?`<small>${nota}</small>`:''}</span><span class="val ${estado}">${valor==null?'':String(valor)}</span></div>`)}
+const espera=ms=>new Promise(r=>setTimeout(r,ms));
+
+async function probar(){
+  $('#go').disabled=true;$('#go').textContent='Probando…';$('#list').innerHTML='';
+  // --- Audio ---
+  let ac=null;try{ac=new (window.AudioContext||window.webkitAudioContext)();await ac.resume();
+    fila('audio','Audio (Web Audio)','ok',`${ac.sampleRate} Hz`,`Latencia de salida: ${ac.outputLatency!=null?(ac.outputLatency*1000).toFixed(0)+' ms':'no informa'} · base ${((ac.baseLatency||0)*1000).toFixed(0)} ms`)}catch(e){fila('audio','Audio (Web Audio)','bad',e.name)}
+  try{const oc=new OfflineAudioContext(2,44100*2,44100),o=oc.createOscillator();o.connect(oc.destination);o.start();const t=performance.now();await oc.startRendering();
+    fila('offline','Mezcla de audio sin tiempo real (para exportar WAV)','ok',`${(performance.now()-t).toFixed(0)} ms / 2 s`)}catch(e){fila('offline','Mezcla de audio sin tiempo real','bad',e.name)}
+  try{if(!ac)throw 0;const sr=44100,n=sr,buf=ac.createBuffer(1,n,sr);/* WAV de prueba en memoria */const wav=new ArrayBuffer(44+n*2),v=new DataView(wav);const w=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i))};w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,sr,true);v.setUint32(28,sr*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+    await new Promise((ok,ko)=>{const p=ac.decodeAudioData(wav.slice(0),ok,ko);if(p&&p.then)p.then(ok,ko)});fila('decode','Decodificar audio (samples)','ok','WAV')}catch(e){fila('decode','Decodificar audio','bad',String(e&&e.name||e))}
+  // --- Vídeo: WebCodecs ---
+  const cfgs=[['avc1.42001f',1280,720,'H.264 720p'],['avc1.640028',1920,1080,'H.264 1080p'],['avc1.640033',3840,2160,'H.264 4K'],['hvc1.1.6.L120.B0',1920,1080,'HEVC 1080p'],['vp09.00.40.08',1920,1080,'VP9 1080p']];
+  if('VideoEncoder' in window){for(const [codec,width,height,n] of cfgs){try{const r=await VideoEncoder.isConfigSupported({codec,width,height,bitrate:8e6,framerate:30});fila('venc_'+n,'Codificar vídeo · '+n,r.supported?'ok':'warn',r.supported?'sí':'no')}catch(e){fila('venc_'+n,'Codificar vídeo · '+n,'warn','error')}}}
+  else fila('venc','Codificar vídeo (WebCodecs VideoEncoder)','bad','no existe','Habrá que usar la grabación en tiempo real (MediaRecorder) o una app nativa');
+  if('AudioEncoder' in window){for(const [codec,n] of [['mp4a.40.2','AAC'],['opus','Opus']]){try{const r=await AudioEncoder.isConfigSupported({codec,sampleRate:48000,numberOfChannels:2,bitrate:192000});fila('aenc_'+n,'Codificar audio · '+n,r.supported?'ok':'warn',r.supported?'sí':'no')}catch(e){fila('aenc_'+n,'Codificar audio · '+n,'warn','error')}}}
+  else fila('aenc','Codificar audio (WebCodecs AudioEncoder)','bad','no existe','El audio del MP4 tendría que salir por otro camino');
+  fila('vdec','Decodificar vídeo fotograma a fotograma (VideoDecoder)','VideoDecoder' in window?'ok':'warn','VideoDecoder' in window?'sí':'no','Necesario para un fondo de vídeo exacto en la exportación');
+  // --- Prueba real de velocidad de codificación 1080p ---
+  if('VideoEncoder' in window){try{let n=0;const enc=new VideoEncoder({output:()=>{n++},error:e=>{throw e}});enc.configure({codec:'avc1.640028',width:1920,height:1080,bitrate:8e6,framerate:30});
+      const cv=new OffscreenCanvas(1920,1080),g=cv.getContext('2d');const t=performance.now();
+      for(let i=0;i<60;i++){g.fillStyle=`hsl(${i*6},60%,40%)`;g.fillRect(0,0,1920,1080);g.fillStyle='#fff';g.fillRect(i*30,400,120,280);const f=new VideoFrame(cv,{timestamp:i*33333});enc.encode(f,{keyFrame:i%30===0});f.close()}
+      await enc.flush();const s=(performance.now()-t)/1000;fila('vel','Velocidad real: 60 fotogramas 1080p','ok',`${(60/s).toFixed(0)} fps`,`${(60/s/30).toFixed(1)}× tiempo real · ${n} fotogramas codificados`)}catch(e){fila('vel','Velocidad real 1080p','warn',String(e&&e.message||e).slice(0,60))}}
+  // --- MediaRecorder (respaldo en tiempo real) ---
+  if('MediaRecorder' in window){const tipos=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'];const si=tipos.filter(t=>MediaRecorder.isTypeSupported(t));fila('mrec','Grabar el canvas en tiempo real (MediaRecorder)',si.length?'ok':'warn',si.length?si[0]:'ninguno',si.slice(1).join(' · '))}
+  else fila('mrec','Grabar el canvas en tiempo real (MediaRecorder)','bad','no existe');
+  fila('capture','Capturar el canvas como vídeo (captureStream)','captureStream' in HTMLCanvasElement.prototype?'ok':'bad','captureStream' in HTMLCanvasElement.prototype?'sí':'no');
+  fila('offscreen','Dibujar fuera de pantalla (OffscreenCanvas)',typeof OffscreenCanvas!=='undefined'?'ok':'warn',typeof OffscreenCanvas!=='undefined'?'sí':'no');
+  fila('rvfc','Sincronizar un vídeo de fondo (requestVideoFrameCallback)','requestVideoFrameCallback' in HTMLVideoElement.prototype?'ok':'warn','requestVideoFrameCallback' in HTMLVideoElement.prototype?'sí':'no');
+  // --- Almacenamiento ---
+  try{const e=await navigator.storage.estimate();fila('storage','Espacio para proyectos y vídeos','ok',`${(e.quota/1e9).toFixed(1)} GB`,`Usado: ${(e.usage/1e6).toFixed(1)} MB`)}catch(e){fila('storage','Espacio disponible','warn','no informa')}
+  try{const p=navigator.storage&&navigator.storage.persisted?await navigator.storage.persisted():null;fila('persist','Datos protegidos frente al borrado automático',p?'ok':'warn',p?'sí':'no','Si es «no», el sistema podría borrar datos si falta espacio: conviene la copia de seguridad')}catch(e){}
+  try{await new Promise((ok,ko)=>{const r=indexedDB.open('mk_capacidades',1);r.onupgradeneeded=()=>r.result.createObjectStore('b');r.onsuccess=()=>{const db=r.result,tx=db.transaction('b','readwrite');tx.objectStore('b').put(new Blob([new Uint8Array(5e6)]),'x');tx.oncomplete=()=>{db.close();indexedDB.deleteDatabase('mk_capacidades');ok()};tx.onerror=()=>ko(tx.error)};r.onerror=()=>ko(r.error)});fila('idb','Guardar archivos grandes (5 MB en IndexedDB)','ok','sí')}catch(e){fila('idb','Guardar archivos grandes (IndexedDB)','bad',String(e&&e.name||e))}
+  fila('worker','Trabajos en segundo plano (Web Worker)',typeof Worker!=='undefined'?'ok':'bad',typeof Worker!=='undefined'?'sí':'no','Para convertir audio a notas sin congelar la pantalla');
+  try{const c=document.createElement('canvas').getContext('webgl2');fila('webgl','Gráficos acelerados (WebGL2)',c?'ok':'warn',c?'sí':'no')}catch(e){}
+  // --- Resumen ---
+  const P=R.pruebas,ok=k=>P[k]&&P[k].estado==='ok';
+  const mp4=ok('venc_H.264 1080p')&&ok('aenc_AAC')?['ok','Exportación MP4 1080p fotograma a fotograma: POSIBLE en este dispositivo.']:
+    ok('venc_H.264 1080p')?['warn','Vídeo 1080p posible, pero el audio AAC necesita otro camino (mezcla aparte o MediaRecorder).']:
+    ok('mrec')?['warn','Sin WebCodecs: habrá que exportar en tiempo real con MediaRecorder (más lento, puede perder fotogramas).']:['bad','Exportar vídeo en el navegador no es posible aquí: hará falta la app nativa.'];
+  R.resumen=mp4[1];$('#sum').innerHTML=`<div class="sum ${mp4[0]}" style="background:var(--panel);border:1px solid var(--line)">${mp4[1]}</div>`;
+  $('#raw').value=JSON.stringify(R,null,1);$('#raw').hidden=false;$('#copy').hidden=false;$('#go').disabled=false;$('#go').textContent='Repetir la prueba';
+}
+$('#go').onclick=probar;
+$('#copy').onclick=async()=>{try{await navigator.clipboard.writeText($('#raw').value);$('#copy').textContent='Copiado ✓'}catch(e){$('#raw').select();document.execCommand('copy');$('#copy').textContent='Copiado ✓'}};
+</script></body></html>
