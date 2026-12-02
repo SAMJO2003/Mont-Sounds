@@ -3909,7 +3909,18 @@ async function kitMicrofono(seg){await ensureAudio();await wakeAudio();micBusy=t
   return {ok:hz===ac.sampleRate&&x.length>ac.sampleRate*(seg-.5)&&pk>.001,guardadoHz:hz,frecuenciaApp:ac.sampleRate,microfonoHz:cfg.sampleRate||null,canales:cfg.channelCount||null,segundos:+(x.length/ac.sampleRate).toFixed(2),picoDb:pk>0?+(20*Math.log10(pk)).toFixed(1):null,nivelDb:rms>0?+(20*Math.log10(rms)).toFixed(1):null,
    nota:ac.sampleRate<44100?'La app funciona a '+ac.sampleRate+' Hz en este momento (suele pasar con audífonos o auriculares Bluetooth conectados): la grabación se guarda a esa frecuencia, que es la máxima disponible.':'Calidad original del dispositivo.'}}
  finally{micBusy=false;if(s)s.getTracks().forEach(t=>t.stop())}}
+/* pruebas manuales (las hace la persona; la app solo registra el resultado y una nota) */
+const KIT_MANUAL=[
+ ['transcripcion','Grabación y transcripción','Inicio → Escuchar el piano: graba 20–30 s. ¿Las notas se parecen a lo que tocaste?'],
+ ['multicapa','Composición multicapa','Selecciona una melodía → Añadir como capa (pista nueva) en otra octava. Añade una segunda capa del mismo instrumento.'],
+ ['mezclador','Mezclador y articulaciones','Sonido → Mezclador: volumen, panorama, S (solo) y M (silencio) mientras suena. Notas → aplica staccato o trémolo a una selección.'],
+ ['presets','Presets orquestales','Presets de orquestación → cambia una capa → Aplicar. Después: menú ⋯ Pista → Quitar todas las capas.'],
+ ['guardar','Guardado y recuperación','Guarda el proyecto, cierra la app del todo y vuelve a abrirlo: pistas, mezcla y articulaciones deben seguir igual.'],
+ ['exportar','Exportación MP4, WAV y MIDI','Exportar → marca vídeo, WAV y MIDI → Exportar → Compartir. Abre cada archivo en Fotos o Archivos.'],
+ ['fondo_manual','Vídeo de fondo propio','Panel DEV → Vídeo de fondo → elige un vídeo de tu carrete → exporta 30 s.'],
+ ['usabilidad','Facilidad de uso en el móvil','¿Algún botón pequeño, texto cortado o paso confuso? Escríbelo en la nota.']];
 function kitTexto(R){const L=['Mont Keys · Pruebas del iPhone · '+new Date().toLocaleString('es')];
+ for(const [id,nm] of KIT_MANUAL)for(const suf of ['','_bt']){const r=R['m_'+id+suf];if(r)L.push(`${r.estado==='ok'?'✅':'❌'} [manual] ${nm}${suf?' (con Bluetooth)':''}${r.nota?': '+r.nota:''}`)}
  for(const k of [...Object.keys(KIT_PRUEBAS),'mic','fotos']){for(const suf of ['','_bt']){const r=R[k+suf];if(!r)continue;const n=(KIT_PRUEBAS[k]&&KIT_PRUEBAS[k].nombre)||(k==='mic'?'Micrófono':'Compartir → Fotos');
   const {estado,...resto}=r;L.push(`${estado==='ok'?'✅':estado==='en curso'?'⚠️ NO TERMINÓ (posible falta de memoria o la app se cerró)':'❌'} ${n}${suf?' (con Bluetooth)':''}: ${JSON.stringify(resto)}`)}}
  return L.join('\n')}
@@ -3923,6 +3934,8 @@ async function kitAbrir(){
   ${[...Object.keys(KIT_PRUEBAS),'mic','fotos'].map(fila).join('')}
   <div class="row-btns" style="margin-top:8px"><button class="ghost" type="button" id="kitFotos" style="text-align:center">Compartir el vídeo de 30 s</button></div>
   <div class="row-btns"><button class="chip" type="button" id="kitFotosSi">✅ Se guardó en Fotos</button><button class="chip" type="button" id="kitFotosNo">❌ No se pudo</button></div>
+  <p class="label" style="margin-top:14px">Pruebas manuales <small style="text-transform:none;letter-spacing:0;opacity:.7">(las haces tú; marca el resultado)</small></p>
+  ${KIT_MANUAL.map(([id,nm,txt])=>{const r=R['m_'+id];return `<div class="box" style="gap:6px"><p style="margin:0"><b>${nm}</b> <span id="kitM_${id}">${r?(r.estado==='ok'?'✅':'❌'):'·'}</span><br><small style="opacity:.75">${txt}</small></p><input class="inp" id="kitN_${id}" placeholder="Nota (opcional)" value="${r&&r.nota?r.nota.replace(/"/g,'&quot;'):''}"><div class="row-btns"><button class="chip" type="button" data-mok="${id}">✅ Funciona</button><button class="chip" type="button" data-mko="${id}">❌ Falla</button></div></div>`}).join('')}
   <div class="row-btns" style="margin-top:8px"><button class="cta" type="button" id="kitCopiar">Copiar resultados</button><button class="ghost" type="button" id="kitBorrar" style="text-align:center">Borrar resultados</button></div>
   <textarea id="kitTxt" readonly style="width:100%;height:120px;font:10px var(--mono);margin-top:6px;background:rgba(0,0,0,.3);color:inherit;border-radius:8px">${kitTexto(R).replace(/</g,'&lt;')}</textarea>`);
  const suf=()=>$('#kitBT').checked?'_bt':'',msg=t=>{const m=$('#kitMsg');if(m)m.textContent=t},refrescar=()=>{const R2=kitLeer();const t=$('#kitTxt');if(t)t.value=kitTexto(R2);for(const k of [...Object.keys(KIT_PRUEBAS),'mic','fotos']){const e=$('#kitR_'+k);if(!e)continue;const ic=x=>!x?'·':x.estado==='ok'?'✅':x.estado==='en curso'?'⚠️':'❌';e.textContent=`${ic(R2[k])} sin Bluetooth · ${ic(R2[k+'_bt'])} con Bluetooth`}};
@@ -3936,6 +3949,8 @@ async function kitAbrir(){
  $$('[data-kit]').forEach(b=>b.onclick=()=>bloquear(()=>correr(b.dataset.kit)));
  $('#kitTodo').onclick=()=>bloquear(async()=>{for(const k of ['info','worker','sync','proyecto','fondo','e30','e180','e300'])await correr(k)});
  $('#kitFotos').onclick=async()=>{if(!KIT_ULTIMO){toast('Primero ejecuta «Exportar 30 s».');return}const r=await compartirODescargar([{blob:KIT_ULTIMO,nombre:'Prueba Mont Keys 30 s.mp4'}]);msg('Compartir: '+r)};
+ const manual=(id,ok)=>{const R=kitLeer();R['m_'+id+suf()]={estado:ok?'ok':'fallo',nota:($('#kitN_'+id).value||'').trim().slice(0,300),fecha:new Date().toISOString()};kitGuardar(R);$('#kitM_'+id).textContent=ok?'✅':'❌';refrescar()};
+ $$('[data-mok]').forEach(b=>b.onclick=()=>manual(b.dataset.mok,true));$$('[data-mko]').forEach(b=>b.onclick=()=>manual(b.dataset.mko,false));
  const fotos=ok=>{const R=kitLeer();R['fotos'+suf()]={estado:ok?'ok':'fallo',fecha:new Date().toISOString()};kitGuardar(R);refrescar()};$('#kitFotosSi').onclick=()=>fotos(true);$('#kitFotosNo').onclick=()=>fotos(false);
  $('#kitCopiar').onclick=async()=>{const t=kitTexto(kitLeer());try{await navigator.clipboard.writeText(t);toast('Resultados copiados.')}catch(e){const a=$('#kitTxt');a.focus();a.select();toast('Selecciona y copia el texto.')}};
  $('#kitBorrar').onclick=()=>{kitGuardar({});refrescar()};
