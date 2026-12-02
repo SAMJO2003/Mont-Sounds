@@ -500,12 +500,12 @@ const BP_W="AAAAAAEAAAABAAAArAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADc////AAAA
   /* ---------- Expansión: convierte notas + articulación en eventos para el motor (simulación temporal) ----------
      Entrada: eventos ya procesados por playList() {s,e,p,v,inst,art?}. pistaArt: {pista: artId}.
      Salida: eventos con s,e,p,v,inst y pistas para el motor (_att factor de ataque, _rel factor de release, _motor). */
-  function expandir(eventos, pistaArt, pianoId) {
+  function expandir(eventos, pistaArt, pianoId, instDe) {   // instDe(clave de pista) → instrumento (pistas con identidad propia)
     pistaArt = pistaArt || {};
     const out = [], porPista = {};
     eventos.forEach((n, i) => { const k = n.inst || 'piano'; (porPista[k] = porPista[k] || []).push(i); });
     eventos.forEach((n, i) => {
-      const k = n.inst || 'piano', instId = k === 'piano' ? pianoId : k;
+      const k = n.inst || 'piano', instId = k === 'piano' ? pianoId : (instDe ? (instDe(k) || k) : k);
       const art = articulacionDe(instId, n.art, pistaArt[k]);
       const A = art && ARTICULACIONES[art], S = A && A.sim;
       if (!S || (INSTRUMENTOS[instId] && INSTRUMENTOS[instId].art[art] && INSTRUMENTOS[instId].art[art].fuente === 'samples')) { out.push({ ...n, _art: art }); return; }
@@ -643,7 +643,15 @@ const BP_W="AAAAAAEAAAABAAAArAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADc////AAAA
     delete estado[id];
   }
 
-  MK.Sampler = { MANIFIESTOS, precargar, voz, liberar, estado: id => estado[id] || 'sin cargar', memoriaMB: () => +(bytes / 1048576).toFixed(1) };
+  /* Registra un instrumento entregado por el diseñador (formato 'mont-keys-manifiesto-1': una entrada por articulación).
+     Cada articulación queda como manifiesto propio 'instrumento:articulación'. Devuelve { articulación: id }. */
+  function registrar(J) {
+    const ids = {}; if (!J || !J.articulaciones) return ids;
+    for (const [art, A] of Object.entries(J.articulaciones)) { const id = J.instrumento + ':' + art; MANIFIESTOS[id] = { base: A.base, adsr: A.adsr, zonas: A.zonas }; ids[art] = id; }
+    return ids;
+  }
+
+  MK.Sampler = { MANIFIESTOS, precargar, voz, liberar, registrar, estado: id => estado[id] || 'sin cargar', memoriaMB: () => +(bytes / 1048576).toFixed(1) };
 })();
 
 /* ==== nucleo/planificador.js ==== */
@@ -767,20 +775,26 @@ const BP_W="AAAAAAEAAAABAAAArAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADc////AAAA
      - formato: 2
      - pistas: [{ id, inst, art, color, vol, pan }]  (la pista 'piano' usa el piano elegido en ajustes)
      - notas: [s, e, p, v, mano, dudosa, marcas, color, pista, art]  ← índice 9 nuevo: articulación de la nota
-   v1 → v2 no borra nada: se calcula 'pistas' a partir de las notas y los ajustes. */
+   v1 → v2 no borra nada: se calcula 'pistas' a partir de las notas y los ajustes.
+   FORMATO 3 (pistas con identidad propia, solo cuando hacen falta: Violín I/II, pistas de piano extra…):
+     - notas[8] sigue siendo el INSTRUMENTO (así la versión publicada lo hace sonar)
+     - notas[10] = identificador de la pista, solo si no coincide con el instrumento
+     - pistas: [{ id, inst, nombre, color, orden, art, vol, pan }] */
 (function () {
   const G = typeof window !== 'undefined' ? window : globalThis, MK = G.MK = G.MK || {};
-  const FORMATO = 2;
+  const FORMATO = 2, FORMATO_PISTAS = 3;
+  const clavePista = n => (n && (n[10] || n[8])) || 'piano';
 
   function pistasDesdeV1(doc) {
     const ids = [];
-    (doc.notas || []).forEach(n => { const k = (n && n[8]) || 'piano'; if (!ids.includes(k)) ids.push(k); });
+    (doc.notas || []).forEach(n => { const k = clavePista(n); if (!ids.includes(k)) ids.push(k); });
     const aj = doc.ajustes || {};
-    (aj.extraTracks || []).forEach(k => { if (!ids.includes(k)) ids.push(k); });
+    (aj.extraTracksV3 || aj.extraTracks || []).forEach(k => { if (!ids.includes(k)) ids.push(k); });
     if (!ids.length) ids.push('piano');
+    const fichas = (aj.pistas && typeof aj.pistas === 'object') ? aj.pistas : {};
     return ids.map(k => {
-      const ts = (aj.ts || {})[k] || {};
-      return { id: k, inst: k === 'piano' ? (aj.piano || 'cola') : k, art: null, color: null,
+      const ts = (aj.ts || {})[k] || {}, f = fichas[k] || {};
+      return { id: k, inst: k === 'piano' ? (aj.piano || 'cola') : (f.inst || k), art: null, color: f.color || null, nombre: f.nombre || null, orden: f.orden != null ? f.orden : null,
                vol: (aj.iv || {})[k] != null ? aj.iv[k] : (ts.vol != null ? ts.vol : null), pan: 0 };
     });
   }
@@ -789,11 +803,11 @@ const BP_W="AAAAAAEAAAABAAAArAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADc////AAAA
   function normalizar(doc) {
     if (!doc || typeof doc !== 'object') return doc;
     const d = JSON.parse(JSON.stringify(doc));
-    if (d.formato === FORMATO && Array.isArray(d.pistas)) return d;
+    if ((d.formato === FORMATO || d.formato === FORMATO_PISTAS) && Array.isArray(d.pistas)) return d;
     d.formatoOrigen = d.formato || 1;
     d.formato = FORMATO;
     d.pistas = pistasDesdeV1(d);
-    d.notas = (d.notas || []).map(n => Array.isArray(n) ? n.slice(0, 10) : n);
+    d.notas = (d.notas || []).map(n => Array.isArray(n) ? n.slice(0, 11) : n);
     return d;
   }
 
@@ -801,16 +815,34 @@ const BP_W="AAAAAAEAAAABAAAArAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADc////AAAA
   function aV2(doc, extra) {
     const d = { ...doc, formato: FORMATO };
     const artNotas = (extra && extra.artNotas) || [];
-    d.notas = (doc.notas || []).map((n, i) => { const a = artNotas[i]; return a ? [...n.slice(0, 9), a] : n.slice(0, 9); });
+    d.notas = (doc.notas || []).map((n, i) => { const a = artNotas[i], m = a ? [...n.slice(0, 9), a] : n.slice(0, 9); if (n[10]) { while (m.length < 10) m.push(null); m[10] = n[10]; } return m; });
     const pistas = pistasDesdeV1(d), pa = (extra && extra.artPistas) || {}, pc = (extra && extra.colorPistas) || {};
     pistas.forEach(p => { if (pa[p.id]) p.art = pa[p.id]; if (pc[p.id]) p.color = pc[p.id]; });
     d.pistas = pistas;
     return d;
   }
 
+  /* Formato 3: recibe notas con la CLAVE DE PISTA en el índice 8 (como las genera la app) y las escribe compatibles:
+     índice 8 = instrumento (o null si es una pista de piano extra) e índice 10 = clave, solo cuando difieren.
+     instDe(clave) → instrumento · esPiano(inst) → true para los pianos de la pista de piano. */
+  function aV3(doc, instDe, esPiano, info) {
+    let indep = false;
+    const d = { ...doc };
+    d.notas = (doc.notas || []).map(n => {
+      const k = n[8] || 'piano'; if (k === 'piano') return n;
+      const inst = instDe(k) || k, pno = !!(esPiano && esPiano(inst));
+      if (inst === k && !pno) return n;
+      indep = true; const m = n.slice(); while (m.length < 10) m.push(null); m[8] = pno ? null : inst; m[10] = k; return m;
+    });
+    (info && info.extra || []).forEach(k => { const inst = instDe(k) || k; if (k !== 'piano' && (inst !== k || (esPiano && esPiano(inst)))) indep = true; });
+    d.pistas = (doc.pistas || []).map(p => p.id === 'piano' ? p : { ...p, inst: instDe(p.id) || p.inst, ...(info && info.ficha ? info.ficha(p.id) : {}) });
+    d.formato = indep ? FORMATO_PISTAS : FORMATO;
+    return d;
+  }
+
   const artDePistas = doc => Object.fromEntries((doc.pistas || []).filter(p => p.art).map(p => [p.id, p.art]));
 
-  MK.Proyecto = { FORMATO, normalizar, aV2, artDePistas, pistasDesdeV1 };
+  MK.Proyecto = { FORMATO, FORMATO_PISTAS, normalizar, aV2, aV3, artDePistas, pistasDesdeV1, clavePista };
   if (typeof module !== 'undefined') module.exports = MK.Proyecto;
 })();
 
@@ -1449,7 +1481,7 @@ function escenaApp(extra){
   const PROC={estrellas:1,aurora:1,brasas:1,reja:1};
   let fondo=st.bg==='degradado'?{tipo:'degradado'}:PROC[st.bg]?{tipo:st.bg,color:'#05060a'}:(st.bg==='foto'&&st.photo)?{tipo:'imagen',elemento:st.photo,opacidad:.55,desenfoque:6,brillo:-.35}:{tipo:'color',color:'#05060a'};
   if(st.vbg&&st.vbg.elemento)fondo=st.vbg;
-  const pistas={};if(typeof INST!=='undefined')for(const k in INST)pistas[k]={color:INST[k].color};
+  const pistas={};if(typeof INST!=='undefined'){for(const k in INST_DEF)pistas[k]={color:INST_DEF[k].color};for(const k of pistasUsadas())if(k!=='piano'&&INST[k])pistas[k]={color:INST[k].color}}
   return Object.assign({fondo,ambiente:st.amb||[],notas:{colorPor:st.colorPor||'mano',R:st.R,L:st.L,brillo:st.fx.has('brillo'),nombres:!!st.names,alfa:1,radio:.35},
     impacto:{tipos:['chispas','onda','haz'].filter(x=>st.fx.has(x)),intensidad:1},teclado:{visible:true,iluminar:true},textos:{},orientacion:st.orient||'vertical',
     look:LOOK,LO,HI,duracion:DUR,notasLista:notes,pistas},extra||{});
@@ -1534,14 +1566,14 @@ async function wakeAudio(){
 if(navigator.mediaDevices&&navigator.mediaDevices.addEventListener)navigator.mediaDevices.addEventListener('devicechange',()=>{if(IS_IOS&&ac&&!micBusy)needRebuild=true});
 function activeTracks(){const set=new Set();for(const n of notes){const k=n.inst||'piano';if(!(st.im&&st.im[k]))set.add(k)}return Math.max(1,set.size)}
 function applyMix(){if(!ac)return;master.gain.value=1.1;if(busG)busG.gain.value=1/Math.sqrt(activeTracks());if(!(typeof fxBusy==='function'&&fxBusy('piano','rev'))){wet.gain.value=st.reverb*1.4*st.vol;dry.gain.value=(1-st.reverb*.35)*st.vol}if(!(typeof fxBusy==='function'&&fxBusy('piano','bri')))toneF.frequency.value=900*Math.pow(18,st.bright)}
-function voice(n,when){
-  const P=PIANOS[st.piano],f0=440*Math.pow(2,(n.p+(P.oct||0)-69)/12),amp=Math.pow(n.v/127,1.6)*.16;
-  const dec=P.dec*Math.pow(2,-(n.p-60)/24), rel=(.12+st.pedal*3.2)*(n._rel||1), end=when+(n.e-n.s), stop=end+rel+.05;
+function voice(n,when,o){
+  const P=PIANOS[(o&&o.piano)||st.piano],PED=(o&&o.pedal!=null)?o.pedal:st.pedal,f0=440*Math.pow(2,(n.p+(P.oct||0)-69)/12),amp=Math.pow(n.v/127,1.6)*.16;
+  const dec=P.dec*Math.pow(2,-(n.p-60)/24), rel=(.12+PED*3.2)*(n._rel||1), end=when+(n.e-n.s), stop=end+rel+.05;
   const g=ac.createGain();g.gain.setValueAtTime(0,when);g.gain.linearRampToValueAtTime(amp,when+.005);g.gain.setTargetAtTime(0,when+.01,dec/4);
   g.gain.setTargetAtTime(0,end,rel/4);
   let out=g;
   if(P.lp){const f=ac.createBiquadFilter();f.type='lowpass';f.frequency.value=P.lp;g.connect(f);out=f}
-  out.connect(toneF);
+  out.connect((o&&o.out)||toneF);
   const nodes=[g];
   if(P.fm){const c=ac.createOscillator(),m=ac.createOscillator(),mg=ac.createGain();c.frequency.value=f0;m.frequency.value=f0;mg.gain.setValueAtTime(f0*2.2,when);mg.gain.setTargetAtTime(f0*.3,when,.25);m.connect(mg);mg.connect(c.frequency);c.connect(g);c.start(when);m.start(when);c.stop(stop);m.stop(stop);nodes.push(c,m)}
   else P.parts.forEach((a,i)=>{if(!a)return;const k=i+1,o=ac.createOscillator(),og=ac.createGain();o.frequency.value=f0*k*Math.sqrt(1+(P.stretch||0)*k*k);if(P.detune)o.detune.value=(i%2?1:-1)*P.detune;og.gain.value=a/(1+i*.3);og.gain.setTargetAtTime(0,when,dec/(3+k*1.5));o.connect(og);og.connect(g);o.start(when);o.stop(stop);nodes.push(o)});
@@ -1552,7 +1584,7 @@ async function play(){
   stopNodes(); applyMix();
   const now=ac.currentTime+.06;
   if(st.piano==='orig'){if(origBuf&&!(st.im&&st.im.piano)){const s=ac.createBufferSource();s.buffer=origBuf;s.connect(toneF);s.start(now,Math.min(st.t,origBuf.duration-.01));live.push(s)}}
-  ;{const lista=(typeof playList==='function'?playList():notes),evs=(typeof MK!=='undefined'&&MK.expandir)?MK.expandir(lista,st.ta||{},st.piano==='orig'?'cola':st.piano):lista;
+  ;{const lista=(typeof playList==='function'?playList():notes),evs=(typeof MK!=='undefined'&&MK.expandir)?MK.expandir(lista,st.ta||{},st.piano==='orig'?'cola':st.piano,instDe):lista;
   const tocar=(n,w)=>{const i0=live.length;try{if(n.inst&&n.inst!=='piano'){if(typeof instVoice==='function')instVoice(n,w)}else if(st.piano!=='orig'&&!(st.im&&st.im.piano))voice(n,w)}catch(err){if(audioErrs.length<20)audioErrs.push((n.inst||st.piano)+': '+(err&&err.message||err))}return live.slice(i0)};
   if(typeof MK!=='undefined'&&MK.planificador){const PL=MK.planificador;PL.alLiberar=nodos=>{const S=new Set(nodos);live=live.filter(x=>!S.has(x))};PL.iniciar({ctx:ac,eventos:evs,inicio:now,desde:st.t,tocar,fin:(n,w)=>w+(n.e-n.s)+((n.inst&&n.inst!=='piano')?1.8:(.45+st.pedal*3.2))})}
   else for(const n of evs){if(n.e<=st.t)continue;tocar(n,now+Math.max(0,n.s-st.t))}}
@@ -2402,7 +2434,7 @@ async function openPiece(p){
   toast('Cargando "'+(p.titulo||'pieza')+'"…');
   await ensureAudio();
   if(p._buf)origBuf=p._buf;else if(!p.audio)origBuf=null;else try{origBuf=await decodificar(await audioBytes(p.audio))}catch(e){origBuf=null;toast('No pude cargar el audio de esta pieza; se usará un piano de la app.')}
-  notes=p.notas.map((n,i)=>({id:i,s:n[0],e:n[1],p:n[2],v:n[3],h:n[4],doubt:!!n[5],marks:n[6]||null,color:n[7]||null,inst:n[8]||null,art:n[9]||null}));st.ta=(typeof MK!=='undefined'&&MK.Proyecto)?MK.Proyecto.artDePistas(MK.Proyecto.normalizar(p)):{};st.gridFixed=p.grid||null;if(p.compas)st.meter=p.compas;
+  notes=p.notas.map((n,i)=>({id:i,s:n[0],e:n[1],p:n[2],v:n[3],h:n[4],doubt:!!n[5],marks:n[6]||null,color:n[7]||null,inst:n[10]||n[8]||null,art:n[9]||null}));st.ta=(typeof MK!=='undefined'&&MK.Proyecto)?MK.Proyecto.artDePistas(MK.Proyecto.normalizar(p)):{};st.gridFixed=p.grid||null;if(p.compas)st.meter=p.compas;
   const ps=notes.map(n=>n.p);LO=Math.max(21,Math.min(...ps)-2);HI=Math.min(108,Math.max(...ps)+2);while(HI-LO<36){if(LO>21)LO--;if(HI<108)HI++;if(LO===21&&HI===108)break}while(isBlack(LO))LO--;while(isBlack(HI))HI++;
   DUR=Math.max(p.duracion||0,Math.max(...notes.map(n=>n.e))+1);
   CURRENT=p;resetEditorState();if(!origBuf){st.piano='cola';buildPianos();syncPedal()}
@@ -2950,13 +2982,14 @@ function noteSig(){let h=notes.length;for(const n of notes)h=(h*31+Math.round(n.
 function getSettings(){return {automFX:st.automFX||{},extraTracks:st.extraTracks||[],ts:st.ts,iv:st.iv,hide:st.hide,im:st.im,tpl:st.tpl,R:st.R,L:st.L,bg:st.bg==='foto'?'negro':st.bg,fx:[...st.fx],names:st.names,gridLines:st.gridLines,piano:st.piano,pedal:st.pedal,reverb:st.reverb,bright:st.bright,vol:st.vol,room:st.room,meter:st.meter,sub:st.sub,look:LOOK}}
 function defaultSettings(){return {tpl:'mont',R:TPL.mont.R,L:TPL.mont.L,bg:'negro',fx:['brillo'],names:false,gridLines:true,piano:origBuf?'orig':'cola',pedal:.45,reverb:.3,bright:.55,vol:.8,room:'sala',hide:{},im:{},look:3.4}}
 function applySettings(a){if(!a)return;
-  ['tpl','R','L','bg','names','gridLines','piano','pedal','reverb','bright','vol','room','meter','sub'].forEach(k=>{if(a[k]!==undefined&&a[k]!==null)st[k]=a[k]});if(Array.isArray(a.fx))st.fx=new Set(a.fx);st.automFX=a.automFX||{};st.extraTracks=a.extraTracks||[];st.hide=a.hide||{};st.im=a.im||{};st.ts=a.ts||{};st.iv=a.iv||{};if(typeof INST!=='undefined'&&ac)Object.keys(INST).forEach(k=>{if(instGains[k])instBus(k)});if(typeof trackBar==='function')trackBar();if(a.look)LOOK=a.look;if(typeof syncSpd==='function')syncSpd();
+  ['tpl','R','L','bg','names','gridLines','piano','pedal','reverb','bright','vol','room','meter','sub'].forEach(k=>{if(a[k]!==undefined&&a[k]!==null)st[k]=a[k]});if(Array.isArray(a.fx))st.fx=new Set(a.fx);st.automFX=a.automFX||{};st.extraTracks=a.extraTracks||[];st.hide=a.hide||{};st.im=a.im||{};st.ts=a.ts||{};st.iv=a.iv||{};if(typeof INST!=='undefined'&&ac)Object.keys(instGains).forEach(k=>instBus(k));if(typeof trackBar==='function')trackBar();if(a.look)LOOK=a.look;if(typeof syncSpd==='function')syncSpd();
   [['pedal',st.pedal],['reverb',st.reverb],['bright',st.bright],['vol',st.vol]].forEach(([id,v])=>{const el=$('#'+id);if(el){el.value=Math.round(v*100);$('#o-'+id).textContent=el.value}});
   $$('#rooms .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===st.room));if(ac&&conv)conv.buffer=impulse(ROOMS[st.room][1]);
   const gt=$('#gridT');if(gt)gt.checked=st.gridLines!==false;buildPianos();syncPedal();applyMix();syncVisual();stats();
 }
 function setSaveState(t,ok){const el=$('#saveState');if(!el)return;el.textContent=t;el.style.color=ok?'var(--accent)':'var(--muted)'}
-function projDoc(extra){const d=projDocV1(extra);return (typeof MK!=='undefined'&&MK.Proyecto)?MK.Proyecto.aV2(d,{artNotas:notes.map(n=>n.art||null),artPistas:st.ta||{}}):d}
+function projDoc(extra){const d=projDocV1(extra);if(!(typeof MK!=='undefined'&&MK.Proyecto))return d;const v2=MK.Proyecto.aV2(d,{artNotas:notes.map(n=>n.art||null),artPistas:st.ta||{}});
+  return MK.Proyecto.aV3(v2,instDe,esPianoInst,{extra:st.extraTracks||[],ficha:k=>({nombre:nombrePista(k),color:(INST[k]&&INST[k].color)||null,orden:ordenPista(k)})})}
 function projDocV1(extra){const base=CURRENT?(({id,_buf,...r})=>r)(CURRENT):{};return {...base,notas:notes.map(n=>[+n.s.toFixed(3),+n.e.toFixed(3),n.p,n.v,n.h,n.doubt?1:0,n.marks||null,n.color||null,n.inst||null]),grid:st.gridFixed||null,bpm:curBpm(),compas:st.meter,duracion:+DUR.toFixed(1),estado:'lista',ajustes:getSettings(),autom:st.autom||[],automT:st.automT||{},editado:new Date().toISOString(),...(extra||{})}}
 async function saveProject(silent){
   if(!dbP){setSaveState('No se puede guardar aquí');if(!silent)toast('No se puede guardar en esta vista.');return}
@@ -2996,12 +3029,12 @@ function renameSheet(){
 async function backupDownload(){
   try{let wav=null,tipo=null;if(CURRENT&&CURRENT.audio){try{const u=new Uint8Array(await audioBytes(CURRENT.audio));wav=b64DeBytes(u);tipo=(u[0]===0x52&&u[1]===0x49)?'audio/wav':'audio/mp4'}catch(e){}}
     const doc=projDoc({titulo:(CURRENT&&CURRENT.titulo)||$('#title').value||'Proyecto'});delete doc.audio;delete doc.fotogramas;delete doc.partitura;
-    const blob=new Blob([JSON.stringify({app:'Mont Keys',version:2,pieza:doc,audioWav:wav,audioTipo:tipo})],{type:'application/json'});
+    const blob=new Blob([JSON.stringify(doc.formato===3?{app:'Mont Keys',version:3,piezaV3:doc,aviso:'Proyecto con pistas independientes: ábrelo con Mont Keys Studio (versión nueva).',audioWav:wav,audioTipo:tipo}:{app:'Mont Keys',version:2,pieza:doc,audioWav:wav,audioTipo:tipo})],{type:'application/json'});
     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(doc.titulo||'proyecto').replace(/[^\w\- áéíóúñÁÉÍÓÚÑ]/g,'')+'.montkeys.json';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);
     toast('Copia de seguridad descargada. Guárdala en Archivos o iCloud.')}catch(e){toast('No se pudo crear la copia ('+((e&&e.message)||'error')+').')}
 }
 async function importProject(file){
-  try{const j=JSON.parse(await file.text());if(!j||j.app!=='Mont Keys'||!j.pieza)throw new Error('no es un proyecto de Mont Keys');
+  try{const j=JSON.parse(await file.text());if(j&&j.piezaV3&&!j.pieza)j.pieza=j.piezaV3;if(!j||j.app!=='Mont Keys'||!j.pieza)throw new Error('no es un proyecto de Mont Keys');
     if(!dbP){toast('No se puede importar en esta vista.');return}
     let audio=null;if(j.audioWav&&W.assets){const bin=atob(j.audioWav),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);const tp=j.audioTipo||((u[0]===0x52&&u[1]===0x49)?'audio/wav':'audio/mp4');audio=(await W.assets.upload(new Blob([u],{type:tp}),{type:tp})).id}
     const id='k'+Date.now().toString(36);await dbP.doc('piezas/'+id).set({...j.pieza,audio,fotogramas:[],partitura:[],importado:new Date().toISOString(),creado:j.pieza.creado||new Date().toISOString()});
@@ -3037,7 +3070,7 @@ document.addEventListener('visibilitychange',()=>{if(document.hidden&&dirty&&CUR
 setSaveState('Pieza de ejemplo: toca Guardar para crear tu proyecto');
 
 /* ================= INSTRUMENTOS SINTETIZADOS (cuerdas, vientos, celesta) ================= */
-const INST={
+const INST_BASE={
   strings:{name:'Cuerdas',fam:'Cuerdas',color:'#e8b46a',kind:'pad',waves:['sawtooth','sawtooth','sawtooth'],det:[-9,0,9],lp:2100,att:.3,rel:.8,vib:[5,4,.4],gain:.075},
   cello:{name:'Violonchelo',fam:'Cuerdas',color:'#d9895b',kind:'pad',waves:['sawtooth','sawtooth'],det:[-4,4],lp:1700,peak:[320,6,1.2],att:.15,rel:.4,vib:[5.5,8,.25],gain:.11},
   violin:{name:'Violín',fam:'Cuerdas',color:'#f2d36b',kind:'pad',waves:['sawtooth','sawtooth'],det:[-3,3],hp:220,peak:[2700,5,1.4],lp:5500,att:.1,rel:.3,vib:[6,10,.2],gain:.085},
@@ -3052,12 +3085,68 @@ const INST={
   piccolo:{name:'Piccolo',fam:'Vientos',color:'#b6f07a',kind:'flute',att:.06,rel:.16,vib:[5.5,10,.22],gain:.13},
   crystal:{name:'Crystal Sounds',fam:'Mont Sounds',color:'#9fe8ff',kind:'samples',manifiesto:'crystal',gain:1.5,fm:{ratio:3.01,index:1.2,dec:2.4,gain:.12}}
 };
+/* ================= PISTAS CON IDENTIDAD PROPIA (Fase 2 · bloque A2) =================
+   La clave de pista es la de siempre (n.inst). Ahora cada pista puede tener una ficha con su instrumento, nombre, color y orden.
+   - Sin ficha: correspondencia directa (la pista «violin» es el Violín), exactamente como antes.
+   - Con ficha: «violin~2» → Violín II; cambiar de instrumento cambia la ficha, nunca la clave (notas, mezcla y automatizaciones se quedan).
+   INST[clave] devuelve una definición propia de la pista (hereda la del instrumento, con su nombre y color);
+   INST_DEF[id] es siempre el instrumento. Los samples se comparten porque se cargan por archivo, no por pista. */
+const MAX_PISTAS=16;
+let PISTAS={};const _defPista={};
+const ROMANOS=['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII','XIII','XIV','XV','XVI'];
+function esPianoInst(id){return !!(PIANOS[id]&&id!=='orig')}
+function instDe(k){if(!k||k==='piano')return null;const f=PISTAS[k];return f&&f.inst?f.inst:k}
+function nombreInst(id){const R=typeof MK!=='undefined'&&MK.INSTRUMENTOS&&MK.INSTRUMENTOS[id];return esPianoInst(id)?((R&&R.nombre)||PIANOS[id].name):(INST_DEF[id]?INST_DEF[id].name:id)}
+function colorInst(id){return (INST_DEF[id]&&INST_DEF[id].color)||(typeof MK!=='undefined'&&MK.INSTRUMENTOS&&MK.INSTRUMENTOS[id]&&MK.INSTRUMENTOS[id].color)||'#dfe8f5'}
+function pistasUsadas(){return [...new Set([...notes.map(n=>n.inst||'piano'),...(st.extraTracks||[])])]}
+function ordenPista(k){const f=PISTAS[k];return f&&f.orden!=null?f.orden:0}
+/* nombres: «Violín» mientras sea el único; al crear otro del mismo instrumento se fijan «Violín I», «Violín II»…
+   Los nombres automáticos no se renumeran si se borra o cambia una pista (identidad estable); el usuario puede editarlos. */
+function nombrePista(k){if(k==='piano')return (PISTAS.piano&&PISTAS.piano.nombre)||'Piano';const f=PISTAS[k];if(f&&f.nombre)return f.nombre;return nombreInst(instDe(k))}
+function nombrarNueva(k,inst){const base=nombreInst(inst),her=pistasUsadas().filter(x=>x!=='piano'&&x!==k&&instDe(x)===inst);if(!her.length)return;
+ const usados=new Set(her.map(nombrePista));her.forEach(x=>{if(nombrePista(x)===base){const f=fichaPista(x);let i=0;while(usados.has(base+' '+ROMANOS[i]))i++;f.nombre=base+' '+ROMANOS[i];f.auto=true;usados.add(f.nombre)}});
+ let i=0;while(usados.has(base+' '+ROMANOS[i]))i++;const f=fichaPista(k);f.nombre=base+' '+ROMANOS[i];f.auto=true}
+function fichaPista(k){if(!PISTAS[k])PISTAS[k]={inst:instDe(k)||k,orden:0};return PISTAS[k]}
+function defPista(k){const f=PISTAS[k],inst=f.inst;let c=_defPista[k];if(c&&c._inst===inst)return c;
+ const base=esPianoInst(inst)?{kind:'piano',piano:inst,name:PIANOS[inst].name,color:colorInst(inst),gain:1}:INST_DEF[inst];if(!base)return undefined;
+ c=Object.create(base);Object.defineProperty(c,'name',{get:()=>nombrePista(k),enumerable:true});
+ Object.defineProperty(c,'color',{get:()=>(PISTAS[k]&&PISTAS[k].color)||base.color,set:v=>{fichaPista(k).color=v},enumerable:true});
+ c._k=k;c._inst=inst;_defPista[k]=c;return c}
+const INST_DEF=INST_BASE;
+const INST=new Proxy(INST_DEF,{get(t,k){if(typeof k==='string'&&k!=='piano'&&PISTAS[k])return defPista(k);return t[k]}});
+/* ¿El proyecto necesita el formato 3? (pistas repetidas, instrumento cambiado o pistas de piano extra) */
+function hayPistasIndependientes(){return pistasUsadas().some(k=>{if(k==='piano')return false;const i=instDe(k);return i!==k||esPianoInst(i)})}
+let avisoF3=false;
+function avisarFormato3(){if(avisoF3)return;avisoF3=true;toast('Este proyecto tiene ahora pistas independientes (formato 3). La versión publicada actual no las conserva: pruébalo solo en esta versión. Antes de guardarlo se hace una copia de seguridad.')}
+function clavePara(inst){/* la clave natural es el propio instrumento si está libre; si no, inst~2, inst~3… */
+ const usadas=new Set([...pistasUsadas(),...Object.keys(PISTAS)]);if(!esPianoInst(inst)&&!usadas.has(inst))return inst;
+ if(esPianoInst(inst)&&!usadas.has(inst))return inst;let i=2;while(usadas.has(inst+'~'+i))i++;return inst+'~'+i}
+function siguienteOrden(){return Math.max(0,...Object.values(PISTAS).map(f=>f.orden||0))+1}
+function crearPista(inst,o){o=o||{};if(pistasUsadas().length>=MAX_PISTAS){toast(`Máximo ${MAX_PISTAS} pistas por proyecto.`);return null}
+ const k=clavePara(inst);if(k!==inst||esPianoInst(inst)){PISTAS[k]={inst,orden:siguienteOrden(),...(o.nombre?{nombre:o.nombre}:{})};avisarFormato3()}
+ st.extraTracks=st.extraTracks||[];if(!st.extraTracks.includes(k))st.extraTracks.push(k);nombrarNueva(k,inst);return k}
+function copiaProf(x){return x==null?x:JSON.parse(JSON.stringify(x))}
+function duplicarPista(k){if(pistasUsadas().length>=MAX_PISTAS){toast(`Máximo ${MAX_PISTAS} pistas por proyecto.`);return null}
+ const inst=k==='piano'?(st.piano==='orig'?'cola':st.piano):instDe(k),nk=clavePara(inst);PISTAS[nk]={inst,orden:siguienteOrden()};if(PISTAS[k]&&PISTAS[k].color)PISTAS[nk].color=PISTAS[k].color;
+ const base=Date.now();let i=0;pushUndo();notes.filter(n=>(n.inst||'piano')===k).forEach(n=>notes.push({...copiaProf(n),id:base+(i++),inst:nk}));
+ const cp=(o)=>{if(o&&o[k]!=null)o[nk]=copiaProf(o[k])};st.ts=st.ts||{};cp(st.ts);cp(st.iv);cp(st.im);cp(st.hide);st.automT=st.automT||{};cp(st.automT);st.ta=st.ta||{};cp(st.ta);
+ for(const p in (st.automFX||{}))cp(st.automFX[p]);
+ st.extraTracks=st.extraTracks||[];st.extraTracks.push(nk);nombrarNueva(nk,inst);avisarFormato3();return nk}
+function renombrarPista(k,nombre){const f=fichaPista(k);const t=(nombre||'').trim().slice(0,40);delete f.auto;if(t)f.nombre=t;else delete f.nombre}
+function cambiarInstrumento(k,inst){if(k==='piano'){if(esPianoInst(inst)||inst==='orig')st.piano=inst;return}
+ if(esPianoInst(instDe(k))!==esPianoInst(inst)){toast('Una pista de piano solo puede cambiar a otro piano, y una de instrumento a otro instrumento.');return false}
+ const antes=INST[k]?INST[k].color:null,f=fichaPista(k);f.inst=inst;if(f.auto){delete f.nombre;delete f.auto;nombrarNueva(k,inst)}
+ if(!f.color){const nuevo=colorInst(inst);notes.forEach(n=>{if((n.inst||'piano')===k&&(!n.color||n.color===antes))n.color=nuevo})}
+ if(CHV[k]){try{CHV[k].l.stop()}catch(e){}delete CHV[k]}
+ if(inst===k&&!f.nombre&&!f.color&&!esPianoInst(inst)&&!f.orden)delete PISTAS[k];else avisarFormato3();return true}
+function colorPista(k,c){const antes=INST[k]?INST[k].color:null;fichaPista(k).color=c;notes.forEach(n=>{if((n.inst||'piano')===k&&(!n.color||n.color===antes))n.color=c})}
+function eliminarPista(k){pushUndo();notes=notes.filter(n=>(n.inst||'piano')!==k);st.extraTracks=(st.extraTracks||[]).filter(x=>x!==k);if(k==='piano')st.im.piano=true;if(st.focus===k)st.focus=null}
 st.iv={};st.im={};const instGains={};let noiseBuf=null;const ksCache={};
 /* selector de instrumentos: principales, luego adicionales (marcados); el pizzicato suelto se oculta (ahora es una articulación) */
 function instOpciones(){if(typeof MK==='undefined'||!MK.instrumentosParaSelector)return Object.entries(INST).map(([k,v])=>[k,v.name]);return MK.instrumentosParaSelector('pista').filter(o=>INST[o.id]).map(o=>[o.id,o.categoria==='adicional'?o.nombre+' · adicional':o.nombre])}
 function instBus(k){if(!instGains[k]){const g=ac.createGain();g.connect(toneF);instGains[k]=g}instGains[k].gain.value=st.im[k]?0:(st.iv[k]??.8)*1.25;return instGains[k]}
 function getNoise(){if(!noiseBuf){noiseBuf=ac.createBuffer(1,ac.sampleRate*2,ac.sampleRate);const d=noiseBuf.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}return noiseBuf}
-function ksBuffer(k,p){const key=k+p;if(ksCache[key])return ksCache[key];const P=INST[k],sr=ac.sampleRate,f=440*Math.pow(2,(p-69)/12),N=Math.max(2,Math.round(sr/f)),len=Math.floor(sr*P.len),b=ac.createBuffer(1,len,sr),d=b.getChannelData(0),ring=new Float32Array(N);
+function ksBuffer(k,p){const key=k+p;if(ksCache[key])return ksCache[key];const P=INST_DEF[k]||INST[k],sr=ac.sampleRate,f=440*Math.pow(2,(p-69)/12),N=Math.max(2,Math.round(sr/f)),len=Math.floor(sr*P.len),b=ac.createBuffer(1,len,sr),d=b.getChannelData(0),ring=new Float32Array(N);
   let prev=0;for(let i=0;i<N;i++){const r=Math.random()*2-1;prev=prev+(r-prev)*P.bright;ring[i]=prev}
   const dec=Math.pow(P.decay,440/Math.max(60,f)*.6);let idx=0;for(let i=0;i<len;i++){const a=ring[idx],b2=ring[(idx+1)%N];d[i]=a;ring[idx]=(a+b2)*.5*dec;idx=(idx+1)%N}
   let mx=0;for(let i=0;i<Math.min(len,4000);i++)mx=Math.max(mx,Math.abs(d[i]));if(mx>0)for(let i=0;i<len;i++)d[i]/=mx;ksCache[key]=b;return b}
@@ -3067,11 +3156,13 @@ function vibBus(k){const P=INST[k];if(!CHV[k]){const l=ac.createOscillator(),g=a
 function vibrato(P,f,when,targets){if(!P.vib)return null;if(!P._k)P._k=Object.keys(INST).find(x=>INST[x]===P);const vb=vibBus(P._k),lg=ac.createGain();const depth=f*(Math.pow(2,P.vib[1]/1200)-1);lg.gain.setValueAtTime(0,when);lg.gain.linearRampToValueAtTime(0,when+P.vib[2]);lg.gain.linearRampToValueAtTime(depth,when+P.vib[2]+.35);vb.g.connect(lg);targets.forEach(t=>lg.connect(t));
   return {stop(t){if(EXPORTANDO)return;const ms=t==null?0:Math.max(0,(t-ac.currentTime)*1000+150);setTimeout(()=>{try{vb.g.disconnect(lg)}catch(e){}},ms)}}}
 function instVoice(n,when){
-  if(n._motor==='pulsada'&&INST[n.inst]&&INST[n.inst].kind!=='ks')return instVoice({...n,_motor:null,inst:'pizz',_bus:n.inst},when);
-  const k=n.inst,P=INST[k];if(!P||!ac)return;P._vm=trackSet(k).vib;const f=440*Math.pow(2,(n.p-69)/12),amp=Math.pow((n.v||80)/127,1.3)*P.gain,end=when+Math.max(.06,(n.e-n.s)*artMul(k)),out=instBus(n._bus||k),nodes=[],ATT=(P.att||0)*(n._att||1),RM=(n._rel||1);
+  if(n._motor==='pulsada'&&INST[n.inst]&&INST[n.inst].kind!=='ks')return instVoice({...n,_motor:null,inst:'pizz',_bus:n.inst,_puro:true},when);
+  const k=n.inst,P=n._puro?INST_DEF[k]:INST[k];if(!P||!ac)return;
+  if(P.kind==='piano'){const kb=n._bus||k;voice(n,when,{piano:P.piano,out:instBus(kb),pedal:trackSet(kb).pedal!=null?trackSet(kb).pedal:st.pedal});return}
+  P._vm=trackSet(n._bus||k).vib;const f=440*Math.pow(2,(n.p-69)/12),amp=Math.pow((n.v||80)/127,1.3)*P.gain,end=when+Math.max(.06,(n.e-n.s)*artMul(k)),out=instBus(n._bus||k),nodes=[],ATT=(P.att||0)*(n._att||1),RM=(n._rel||1);
   if(P.kind==='samples'){const r=typeof MK!=='undefined'&&MK.Sampler&&MK.Sampler.voz(ac,out,P.manifiesto,n,when,{ganancia:P.gain});if(r){live.push(...r);return}
     const F=P.fm,c=ac.createOscillator(),m=ac.createOscillator(),mg=ac.createGain(),g0=ac.createGain(),a0=Math.pow((n.v||80)/127,1.3)*F.gain;c.frequency.value=f;m.frequency.value=f*F.ratio;mg.gain.setValueAtTime(f*F.index,when);mg.gain.exponentialRampToValueAtTime(f*.05,when+.4);m.connect(mg);mg.connect(c.frequency);g0.gain.setValueAtTime(0,when);g0.gain.linearRampToValueAtTime(a0,when+.003);g0.gain.exponentialRampToValueAtTime(.0001,when+F.dec);c.connect(g0);g0.connect(out);[c,m].forEach(o=>{o.start(when);o.stop(when+F.dec+.05)});live.push(c,m,g0);return}
-  if(P.kind==='ks'){const s=ac.createBufferSource();s.buffer=ksBuffer(k,n.p);const g=ac.createGain();g.gain.value=amp;s.connect(g);g.connect(out);s.start(when);s.stop(when+P.len);live.push(s);return}
+  if(P.kind==='ks'){const s=ac.createBufferSource();s.buffer=ksBuffer(P._inst||k,n.p);const g=ac.createGain();g.gain.value=amp;s.connect(g);g.connect(out);s.start(when);s.stop(when+P.len);live.push(s);return}
   const g=ac.createGain();let stopT;
   if(P.kind==='fm'){const c=ac.createOscillator(),m=ac.createOscillator(),mg=ac.createGain();c.frequency.value=f;m.frequency.value=f*P.ratio;mg.gain.setValueAtTime(f*P.index,when);mg.gain.exponentialRampToValueAtTime(f*.05,when+.35);m.connect(mg);mg.connect(c.frequency);
     g.gain.setValueAtTime(0,when);g.gain.linearRampToValueAtTime(amp,when+.004);g.gain.exponentialRampToValueAtTime(.0001,when+P.dec);c.connect(g);g.connect(out);stopT=when+P.dec+.05;[c,m].forEach(o=>{o.start(when);o.stop(stopT);nodes.push(o)});live.push(...nodes);return}
@@ -3095,7 +3186,7 @@ function instVoice(n,when){
 }
 async function previewInst(k){await ensureAudio();try{await ac.resume()}catch(e){}const t=ac.currentTime+.05;
   if(k==='piano'){const keep=st.piano;if(keep==='orig')st.piano='cola';[60,64,67].forEach((p,i)=>voice({p,v:80,s:0,e:.6},t+i*.12));st.piano=keep;return}
-  const P=INST[k],seq=P.kind==='ks'||P.kind==='fm'?[60,64,67,72]:[60,67,64];seq.forEach((p,i)=>instVoice({inst:k,p:p-(k==='cello'||k==='horn'?12:0),v:85,s:0,e:P.kind==='pad'||P.kind==='flute'?.7:.3},t+i*(P.kind==='pad'||P.kind==='flute'?.45:.18)))}
+  const P=INST_DEF[k],seq=P.kind==='ks'||P.kind==='fm'?[60,64,67,72]:[60,67,64];seq.forEach((p,i)=>instVoice({_puro:true,inst:k,p:p-(k==='cello'||k==='horn'?12:0),v:85,s:0,e:P.kind==='pad'||P.kind==='flute'?.7:.3},t+i*(P.kind==='pad'||P.kind==='flute'?.45:.18)))}
 /* --- selección: cambiar instrumento, capa y octava --- */
 (function(){
   const gp=$('#groupBox'),box=document.createElement('div');box.style.cssText='display:flex;flex-direction:column;gap:8px';
@@ -3105,13 +3196,13 @@ async function previewInst(k){await ensureAudio();try{await ac.resume()}catch(e)
    <p class="hint">Toca un instrumento para oírlo. <b>Añadir como capa</b> duplica las notas con ese instrumento, por ejemplo la mano izquierda con violonchelo una octava abajo.</p>`;
   const anchor=$('#gDur');gp.insertBefore(box,anchor.previousElementSibling);
   chips($('#gInst'),[['piano','Piano'],...instOpciones()],null,k=>{st.ginst=k;$$('#gInst .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));previewInst(k)});
-  $$('#gInst .chip').forEach(b=>{const P=INST[b.dataset.k];if(P)b.style.boxShadow=`inset 3px 0 0 ${P.color}`});
+  $$('#gInst .chip').forEach(b=>{const P=INST_DEF[b.dataset.k];if(P)b.style.boxShadow=`inset 3px 0 0 ${P.color}`});
   st.ginst='strings';$$('#gInst .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k==='strings'));
-  const recolor=(n,k)=>{const oldC=n.inst&&INST[n.inst]?INST[n.inst].color:null,newC=k==='piano'?null:INST[k].color;if(!n.color||n.color===oldC)n.color=newC;n.inst=k==='piano'?null:k};
-  $('#gInstSet').onclick=()=>{groupEdit(n=>recolor(n,st.ginst),`Notas pasadas a ${st.ginst==='piano'?'piano':INST[st.ginst].name}.`);mixUI()};
+  const recolor=(n,k)=>{const oldC=n.inst&&INST[n.inst]?INST[n.inst].color:null,newC=k==='piano'?null:INST_DEF[k].color;if(!n.color||n.color===oldC)n.color=newC;n.inst=k==='piano'?null:k};
+  $('#gInstSet').onclick=()=>{groupEdit(n=>recolor(n,st.ginst),`Notas pasadas a ${st.ginst==='piano'?'piano':INST_DEF[st.ginst].name}.`);mixUI()};
   $('#gInstLayer').onclick=()=>{const ns=selNotes();if(!ns.length){toast('Selecciona primero algunas notas.');return}if(st.ginst==='piano'){toast('Elige un instrumento distinto al piano para la capa.');return}
     pushUndo();const base=Date.now();selSet.clear();ns.forEach((n,i)=>{const c={...n,id:base+i,marks:n.marks?JSON.parse(JSON.stringify(n.marks)):null,color:null,inst:null,doubt:false};recolor(c,st.ginst);notes.push(c);selSet.add(c.id)});
-    sel=null;stats();groupPanel();mixUI();restartIfPlaying();toast(`Capa de ${INST[st.ginst].name} añadida. Las notas nuevas quedan seleccionadas (puedes bajarlas una octava).`)};
+    sel=null;stats();groupPanel();mixUI();restartIfPlaying();toast(`Capa de ${INST_DEF[st.ginst].name} añadida. Las notas nuevas quedan seleccionadas (puedes bajarlas una octava).`)};
   $('#gOctDn').onclick=()=>groupEdit(n=>n.p=Math.max(21,n.p-12),'Una octava abajo.');$('#gOctUp').onclick=()=>groupEdit(n=>n.p=Math.min(108,n.p+12),'Una octava arriba.');
   // mezclador en Sonido
   const mx=document.createElement('div');mx.className='box';mx.id='mixBox';mx.innerHTML='<p class="label" style="margin:0">Instrumentos de la pieza</p><div id="mixList" style="display:flex;flex-direction:column;gap:10px"></div><p class="hint">Para añadir instrumentos: en <b>Notas</b>, selecciona notas y elige un instrumento.</p>';
@@ -3130,7 +3221,7 @@ function mixUI(){const el=$('#mixList');if(!el)return;const ks=[...new Set(notes
 
 /* ================= PISTAS: enfoque por instrumento y grabación de pistas nuevas ================= */
 st.focus=null;
-function trackName(k){return k==='piano'?'Piano':(INST[k]?INST[k].name:k)}
+function trackName(k){return nombrePista(k)}
 function trackBar_old(){const el=$('#trackBar');if(!el)return;const ks=[...new Set(notes.map(n=>n.inst||'piano'))];
   const cur=st.focus&&!ks.includes(st.focus)?null:st.focus;st.focus=cur;
   el.innerHTML=`<button class="chip" type="button" data-tr="" aria-pressed="${!cur}">Todas</button>`+ks.map(k=>`<button class="chip" type="button" data-tr="${k}" aria-pressed="${cur===k}" style="box-shadow:inset 3px 0 0 ${k==='piano'?'var(--silver)':INST[k].color}">${trackName(k)}</button>`).join('')+`<button class="chip" type="button" id="trNew" style="border-style:dashed">+ Nueva pista</button>`;
@@ -3156,7 +3247,7 @@ function newTrackSheet(pre){
    ${latBoxHTML()}<div id="ntMic"></div><label class="recbtn alt" for="ntFile">O elegir una grabación ya hecha</label><input type="file" id="ntFile" accept="audio/*,video/*" hidden><p class="saved" id="ntMsg"></p>`);
   $('#ntFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;listen=false;tStart=st.t;$('#ntMsg').textContent='Leyendo la grabación…';let A;try{A=await wDecode(f)}catch(err){A=await wLiveAsk(f,$('#ntMsg'));if(!A)return}finishTrack(A)};
   chips($('#ntInst'),[['piano','Piano'],...instOpciones()],null,k=>{inst=k;$$('#ntInst .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));previewInst(k)});
-  $$('#ntInst .chip').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.k===inst);b.style.boxShadow=`inset 3px 0 0 ${INST[b.dataset.k]?INST[b.dataset.k].color:'#dfe8f5'}`});
+  $$('#ntInst .chip').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.k===inst);b.style.boxShadow=`inset 3px 0 0 ${INST_DEF[b.dataset.k]?INST_DEF[b.dataset.k].color:'#dfe8f5'}`});
   $('#ntListen').onchange=e=>listen=e.target.checked;$('#ntSnap').onchange=e=>snapOn=e.target.checked;
   st.recBpm=curBpm();countIn=2;during='visual';wireLatBox($('#sheetbox'));
   $('#ntEmpty').onclick=()=>{closeSheet();createEmptyTrack(inst)};
@@ -3167,16 +3258,17 @@ function newTrackSheet(pre){
     const msg=$('#ntMsg');msg.className='saved';msg.textContent='Convirtiendo a notas…';
     let ns;try{ns=await convertAudio(A.x,p=>msg.textContent='Convirtiendo a notas… '+Math.round(p*100)+'%')}catch(e){msg.textContent='No se pudo convertir ('+((e&&e.message)||'error')+').';return}
     const shift=listen&&PLAY_AT?(tStart+capT0-PLAY_AT):tStart;
+    const key=inst==='piano'?'piano':((pistasUsadas().includes(inst)||PISTAS[inst])?crearPista(inst):inst);if(!key){msg.textContent=`Máximo ${MAX_PISTAS} pistas por proyecto.`;return}
     pushUndo();const base=Date.now(),added=[];
     ns.forEach((r,i)=>{const s=r[0]+shift,e=r[1]+shift;if(e<=0)return;
-      if(listen&&notes.some(q=>q.p===r[2]&&Math.abs(q.s-s)<.1&&(q.inst||'piano')!==inst))return;
-      const n={id:base+i,s:Math.max(0,s),e:Math.max(s+.06,e),p:r[2],v:r[3],h:r[4],doubt:!!r[5],marks:null,color:inst==='piano'?null:INST[inst].color,inst:inst==='piano'?null:inst};notes.push(n);added.push(n)});
+      if(listen&&notes.some(q=>q.p===r[2]&&Math.abs(q.s-s)<.1&&(q.inst||'piano')!==key))return;
+      const n={id:base+i,s:Math.max(0,s),e:Math.max(s+.06,e),p:r[2],v:r[3],h:r[4],doubt:!!r[5],marks:null,color:key==='piano'?null:INST[key].color,inst:key==='piano'?null:key};notes.push(n);added.push(n)});
     selSet.clear();added.forEach(n=>selSet.add(n.id));
     DUR=Math.max(DUR,...added.map(n=>n.e+1));
     if(snapOn&&added.length&&GRID){const f=st.qdiv||.5;added.forEach(n=>{const dur=beatPos(n.e)-beatPos(n.s),s=snapT(n.s,f),db=Math.max(f,Math.round(dur/f)*f);n.s=Math.max(0,s);n.e=beatTime(beatPos(s)+db)-.02;n.doubt=false})}
-    st.focus=inst;st.multi=true;$('#tMulti').setAttribute('aria-pressed','true');st.t=Math.max(0,tStart-.5);lastT=st.t;
+    st.focus=key;st.multi=true;$('#tMulti').setAttribute('aria-pressed','true');st.t=Math.max(0,tStart-.5);lastT=st.t;
     stats();groupPanel();mixUI();closeSheet();
-    toast(added.length?`Pista de ${trackName(inst)}: ${added.length} notas. Quedan seleccionadas por si quieres ajustarlas.`:'No se detectaron notas nuevas. Prueba a tocar más fuerte o más cerca del móvil.');
+    toast(added.length?`Pista de ${trackName(key)}: ${added.length} notas. Quedan seleccionadas por si quieres ajustarlas.`:'No se detectaron notas nuevas. Prueba a tocar más fuerte o más cerca del móvil.');
   }
 }
 /* ================= DINÁMICA EN VIVO (automatización de volumen, por pista) ================= */
@@ -3203,7 +3295,7 @@ let PA=null;
 function pianoAuto(){if(!PA){PA=ac.createGain();try{dry.disconnect(master)}catch(e){}try{wet.disconnect(master)}catch(e){}dry.connect(PA);wet.connect(PA);PA.connect(master)}return PA}
 function autoNode(k){if(!ac||!master)return null;if(k==='_all')return master;if(k==='piano')return pianoAuto();if(typeof INST!=='undefined'&&INST[k]){instBus(k);return CH[k]&&CH[k].auto}return null}
 function autoBase(k){return k==='_all'?baseGain():1}
-function autoKeysAll(){return ['_all','piano',...Object.keys(typeof INST!=='undefined'?INST:{})]}
+function autoKeysAll(){return ['_all','piano',...new Set([...Object.keys(INST_DEF),...Object.keys(PISTAS).filter(k=>k!=='piano'),...pistasUsadas().filter(k=>k!=='piano')])]}
 function scheduleAutom(now){if(!ac||!master)return;
   autoKeysAll().forEach(k=>{const A=autoArr(k,'vol'),live=st.autoArm&&k===autoKey()&&st.autoParam==='vol';if(!A.length&&!live&&k!=='_all'&&!(k==='piano'&&PA)&&!(CH[k]))return;const node=autoNode(k);if(!node)return;const g=node.gain,b=autoBase(k);g.cancelScheduledValues(now);
     if(live||!A.length){g.setValueAtTime(b*(live?liveV:1),now);return}
@@ -3358,7 +3450,7 @@ syncSpd();
 
 /* ================= PISTA VACÍA + ESCRIBIR CON EL TECLADO ================= */
 let stepT=null,stepBase=null;
-function createEmptyTrack(k){st.extraTracks=st.extraTracks||[];if(k!=='piano'&&!st.extraTracks.includes(k))st.extraTracks.push(k);
+function createEmptyTrack(k,ya){if(!ya&&k!=='piano'&&(pistasUsadas().includes(k)||PISTAS[k])){const nk=crearPista(k);if(!nk)return;k=nk}st.extraTracks=st.extraTracks||[];if(k!=='piano'&&!st.extraTracks.includes(k))st.extraTracks.push(k);
   st.focus=k;go('studio');document.querySelector('[data-tab="edit"]').click();addMode=true;$('#tAdd').setAttribute('aria-pressed','true');st.multi=false;$('#tMulti').setAttribute('aria-pressed','false');selSet.clear();sel=null;trackBar();stats();groupPanel();
   if(CURRENT&&CURRENT.id&&typeof saveProject==='function'){clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveProject(true),1500)}
   toast(`Pista de ${trackName(k)} lista. Toca las teclas de abajo para escribir nota a nota, o toca la zona negra para poner una nota en un sitio concreto.`)}
@@ -3487,7 +3579,7 @@ async function mezclaOffline(sr,o){
   toneF.connect(dry);toneF.connect(conv);conv.connect(wet);dry.connect(master);wet.connect(master);busG=ac.createGain();limiter=ac.createDynamicsCompressor();limiter.threshold.value=-9;limiter.knee.value=6;limiter.ratio.value=14;limiter.attack.value=.003;limiter.release.value=.22;master.connect(busG);busG.connect(limiter);limiter.connect(ac.destination);
   conv.buffer=impulse(ROOMS[st.room][1]);applyMix();
   if(st.piano==='orig'&&origBuf&&!(st.im&&st.im.piano)){const s=ac.createBufferSource();s.buffer=origBuf;s.connect(toneF);s.start(0)}
-  const lista=playList(),evs=(MK.expandir?MK.expandir(lista,st.ta||{},st.piano==='orig'?'cola':st.piano):lista).slice().sort((a,b)=>a.s-b.s);
+  const lista=playList(),evs=(MK.expandir?MK.expandir(lista,st.ta||{},st.piano==='orig'?'cola':st.piano,instDe):lista).slice().sort((a,b)=>a.s-b.s);
   const tocar=n=>{try{if(n.inst&&n.inst!=='piano')instVoice(n,Math.max(0,n.s));else if(st.piano!=='orig'&&!(st.im&&st.im.piano))voice(n,Math.max(0,n.s))}catch(e){errores++}};
   /* las voces se programan por tramos de 2 s mientras se mezcla (memoria acotada en piezas largas) */
   const VENT=2;let i=0;const programar=h=>{while(i<evs.length&&evs[i].s<h){tocar(evs[i]);i++}live=[]};
@@ -3511,9 +3603,10 @@ async function mezclaOffline(sr,o){
 function exportarMidi(){
  const pistas=[],pk=st.piano==='orig'?'cola':st.piano,por={};
  for(const n of notes){const k=n.inst||'piano';if(st.im&&st.im[k])continue;const id=k==='piano'?'piano_'+(n.h==='L'?'L':'R'):k;(por[id]=por[id]||[]).push({s:n.s,e:n.e,p:n.p,v:n.v})}
- if(por.piano_R)pistas.push({nombre:'Piano · mano derecha',instrumento:pk,notas:por.piano_R});
- if(por.piano_L)pistas.push({nombre:'Piano · mano izquierda',instrumento:pk,notas:por.piano_L});
- for(const k in por)if(!k.startsWith('piano_'))pistas.push({nombre:(INST[k]&&INST[k].name)||k,instrumento:k,notas:por[k]});
+ const np=nombrePista('piano');
+ if(por.piano_R)pistas.push({nombre:np+' · mano derecha',instrumento:pk,notas:por.piano_R});
+ if(por.piano_L)pistas.push({nombre:np+' · mano izquierda',instrumento:pk,notas:por.piano_L});
+ for(const k of Object.keys(por).filter(k=>!k.startsWith('piano_')).sort((a,b)=>ordenPista(a)-ordenPista(b)))pistas.push({nombre:nombrePista(k),instrumento:instDe(k),notas:por[k]});
  return new Blob([MK.Exportar.midi(pistas,curBpm(),st.meter||4)],{type:'audio/midi'});
 }
 
@@ -3700,10 +3793,12 @@ async function tamanoProyecto(){let b=0;try{if(CURRENT&&CURRENT.audio&&typeof au
 
 /* ajustes nuevos guardados con el proyecto (formato aditivo: la versión publicada los ignora) */
 {const _gs=getSettings;getSettings=function(){const a=_gs();a.amb=st.amb||[];a.orient=st.orient||'vertical';a.colorPor=st.colorPor||'mano';if(st.plantillaDev)a.plantilla=st.plantillaDev;
-  const cp={};for(const k in INST)if(INST[k]._colorUsuario)cp[k]=INST[k].color;if(Object.keys(cp).length)a.colPistas=cp;
+  if(Object.keys(PISTAS).length)a.pistas=copiaProf(PISTAS);
+  /* formato 3: las pistas vacías con identidad propia van aparte; las versiones anteriores solo ven las compatibles (si no, fallarían al abrir) */
+  if((a.extraTracks||[]).some(k=>k!=='piano'&&(instDe(k)!==k||esPianoInst(instDe(k))))){a.extraTracksV3=[...a.extraTracks];a.extraTracks=a.extraTracks.filter(k=>instDe(k)===k&&!esPianoInst(k))}
   if(st.vbg&&st.vbg.id){const {elemento,_fundido,...v}=st.vbg;a.vbg=v}return a};
- const _as=applySettings;applySettings=function(a){_as(a);if(!a)return;st.amb=Array.isArray(a.amb)?a.amb:[];st.orient=a.orient||'vertical';st.colorPor=a.colorPor||'mano';st.plantillaDev=a.plantilla||null;
-  if(a.colPistas)for(const k in a.colPistas)if(INST[k]){INST[k].color=a.colPistas[k];INST[k]._colorUsuario=true}
+ const _as=applySettings;applySettings=function(a){if(a&&Array.isArray(a.extraTracksV3))a={...a,extraTracks:a.extraTracksV3};PISTAS=(a&&a.pistas&&typeof a.pistas==='object')?copiaProf(a.pistas):{};avisoF3=false;_as(a);if(!a)return;st.amb=Array.isArray(a.amb)?a.amb:[];st.orient=a.orient||'vertical';st.colorPor=a.colorPor||'mano';st.plantillaDev=a.plantilla||null;
+  if(a.colPistas)for(const k in a.colPistas)if(INST[k])fichaPista(k).color=a.colPistas[k];
   st.vbg=null;if(a.vbg&&a.vbg.id){const V=a.vbg;cargarVideo(V.id).then(b=>b?elementoVideo(b):null).then(v=>{if(v)st.vbg={...VBG_DEF,...V,elemento:v};else toast('El vídeo de fondo de este proyecto no está en este dispositivo.')}).catch(()=>{})}}}
 {const _ea=escenaApp;escenaApp=function(extra){let e=_ea(extra);if(st.plantillaDev&&MK.Visual.PLANTILLAS[st.plantillaDev]){const k={textos:e.textos,orientacion:e.orientacion};e=MK.Visual.aplicarPlantilla(e,st.plantillaDev);Object.assign(e,k);if(st.ambManual)e.ambiente=st.amb||[];if(st.vbg&&st.vbg.elemento)e.fondo=st.vbg}return e}}
 
@@ -3819,6 +3914,27 @@ async function kitAbrir(){
  $('#kitBorrar').onclick=()=>{kitGuardar({});refrescar()};
 }
 
+/* ================= A2: MENÚ DE PISTA (provisional; la biblioteca visual llega en el bloque D) ================= */
+function menuPista(k){
+ const pno=k==='piano'||esPianoInst(instDe(k)),actual=k==='piano'?st.piano:instDe(k);
+ const opciones=pno?Object.keys(PIANOS).filter(x=>k==='piano'||x!=='orig').map(x=>[x,PIANOS[x].name]):instOpciones();
+ sheet(`<h3>Pista: ${nombrePista(k).replace(/</g,'&lt;')}</h3>
+  <label class="label" for="mpNom">Nombre</label><input class="inp" id="mpNom" value="${(PISTAS[k]&&PISTAS[k].nombre||'').replace(/"/g,'&quot;')}" placeholder="${nombrePista(k).replace(/"/g,'&quot;')} (automático)">
+  <p class="label" style="margin-top:10px">Instrumento <small style="opacity:.7">(las notas, la mezcla y las automatizaciones se quedan en la pista)</small></p><div class="chips" id="mpInst">${opciones.map(([id,nm])=>`<button class="chip" type="button" data-k="${id}" aria-pressed="${id===actual}">${nm}</button>`).join('')}</div>
+  ${k==='piano'?'':`<label class="label" style="display:flex;align-items:center;gap:8px;margin-top:10px">Color <input type="color" id="mpCol" value="${(INST[k]&&INST[k].color)||'#dfe8f5'}"></label>`}
+  <div class="row-btns" style="margin-top:10px"><button class="ghost" type="button" id="mpDup" style="text-align:center">Duplicar pista</button><button class="ghost" type="button" id="mpDel" style="text-align:center;color:var(--danger)">Eliminar pista</button></div>
+  <p class="label" style="margin-top:12px">Añadir otra pista de piano <small style="opacity:.7">(con sus propios ajustes)</small></p><div class="chips" id="mpPno">${['cola','vertical','felt'].map(x=>`<button class="chip" type="button" data-k="${x}">${PIANOS[x].name}</button>`).join('')}</div>
+  <p style="font-size:12px;opacity:.7;margin:8px 0 0">${pistasUsadas().length} de ${MAX_PISTAS} pistas.</p>`);
+ const listo=()=>{trackBar();stats();if(typeof mixUI==='function')mixUI();restartIfPlaying();markDirtyAuto()};
+ $('#mpNom').onchange=e=>{renombrarPista(k,e.target.value);listo()};
+ $$('#mpInst .chip').forEach(b=>b.onclick=()=>{if(cambiarInstrumento(k,b.dataset.k)!==false){$$('#mpInst .chip').forEach(x=>x.setAttribute('aria-pressed',x===b));if(k==='piano'&&typeof buildPianos==='function')buildPianos();listo();toast(`${nombrePista(k)}: ahora suena con ${k==='piano'?PIANOS[b.dataset.k].name:nombreInst(b.dataset.k)}.`)}});
+ const col=$('#mpCol');if(col)col.oninput=()=>{colorPista(k,col.value);listo()};
+ $('#mpDup').onclick=()=>{const nk=duplicarPista(k);if(nk){st.focus=nk;closeSheet();listo();toast(`Pista duplicada: ${nombrePista(nk)}.`)}};
+ $('#mpDel').onclick=()=>{const c=notes.filter(n=>(n.inst||'piano')===k).length,nm=nombrePista(k);sheet(`<h3>¿Eliminar ${nm.replace(/</g,'&lt;')}?</h3><p>Se quitarán sus ${c} notas. Puedes recuperarlas con <b>Deshacer</b> (en Notas).</p><button class="cta" type="button" id="mpDelSi" style="background:var(--danger);color:#fff">Eliminar pista</button>`);$('#mpDelSi').onclick=()=>{eliminarPista(k);selSet.clear();sel=null;closeSheet();listo();toast(`${nm} eliminada.`)}};
+ $$('#mpPno .chip').forEach(b=>b.onclick=()=>{const nk=crearPista(b.dataset.k);if(nk){closeSheet();createEmptyTrack(nk,true)}});
+}
+{const _tbP=trackBar;trackBar=function(){_tbP();const el=$('#trackBar');if(!el||!st.focus)return;const b=document.createElement('button');b.className='chip';b.type='button';b.id='trMenu';b.textContent='⋯ Pista';b.setAttribute('aria-label','Opciones de la pista '+nombrePista(st.focus));b.onclick=()=>menuPista(st.focus);const nw=$('#trNew');el.insertBefore(b,nw||null)}}
+
 /* ================= E7: PANEL PROVISIONAL DE DESARROLLO (solo en la versión de desarrollo) ================= */
 if(globalThis.MK_DEV)(function(){
  const fab=document.createElement('button');fab.type='button';fab.id='devFab';fab.textContent='DEV';fab.setAttribute('aria-label','Panel de desarrollo');
@@ -3828,7 +3944,7 @@ if(globalThis.MK_DEV)(function(){
  const T=(id,lab,on)=>`<div class="toggle"><span>${lab}</span><input type="checkbox" class="sw2" id="${id}" ${on?'checked':''}></div>`;
  async function abrir(){
   if(st.playing)stopAll();await pedirPersistencia();
-  const V=st.vbg||null,P=MK.Visual.PLANTILLAS,usadas=[...new Set(notes.map(n=>n.inst).filter(k=>k&&INST[k]))];
+  const V=st.vbg||null,P=MK.Visual.PLANTILLAS,usadas=pistasUsadas().filter(k=>k!=='piano'&&INST[k]);
   const vids=await listaVideos(),tam=await tamanoProyecto();
   sheet(`<h3>Panel de desarrollo <small style="font:600 10px var(--mono);opacity:.6">provisional</small></h3>
   <button class="cta" type="button" id="dvKit" style="margin-bottom:8px">Pruebas del iPhone</button>
@@ -3854,7 +3970,7 @@ if(globalThis.MK_DEV)(function(){
   pr('#dvAmb',b=>{const a=b.dataset.k;st.amb=st.amb||[];const i=st.amb.findIndex(x=>x.tipo===a);if(i>=0)st.amb.splice(i,1);else st.amb.push({tipo:a,intensidad:.8});st.ambManual=true;b.setAttribute('aria-pressed',i<0);markDirty()});
   pr('#dvOr',b=>{st.orient=b.dataset.k;$$('#dvOr .chip').forEach(x=>x.setAttribute('aria-pressed',x===b));markDirty()});
   $('#dvColPista').onchange=e=>{st.colorPor=e.target.checked?'pista':'mano';markDirty()};
-  $$('[data-col]').forEach(i=>i.oninput=()=>{INST[i.dataset.col].color=i.value;INST[i.dataset.col]._colorUsuario=true;markDirty()});
+  $$('[data-col]').forEach(i=>i.oninput=()=>{colorPista(i.dataset.col,i.value);markDirty()});
   const usar=async(blob,id,bytes,nombre)=>{const v=await elementoVideo(blob);st.vbg={...VBG_DEF,...(st.vbg||{}),elemento:v,id,bytes,nombre};$('#dvVidCtl').hidden=false;markDirty()};
   $('#dvVid').onchange=async e=>{const f=e.target.files[0];if(!f)return;const info=$('#dvVidInfo');info.textContent='Importando…';
    if(f.size>TAM_AVISO)toast(`Vídeo grande (${tamTxt(f.size)}): ocupará espacio en el dispositivo.`);
@@ -3890,10 +4006,12 @@ if(globalThis.MK_DEV)(function(){
  fab.onclick=abrir;
 })();
 
+/* A2: antes del primer guardado con pistas independientes (formato 3) se guarda una copia del proyecto tal como estaba */
+{const _sp3=saveProject;saveProject=async function(s){try{if(dbP&&CURRENT&&CURRENT.id&&CURRENT.formato!==3&&hayPistasIndependientes()){const {_buf,...prev}=CURRENT;await dbP.doc('respaldo_v2/'+CURRENT.id).set({...prev,respaldado:new Date().toISOString()})}}catch(e){}return _sp3(s)}}
 /* E6: al guardar, se pide protección de datos (una vez) y se avisa si el proyecto es grande */
 {const _sp=saveProject,avisados=new Set();saveProject=async function(s){const r=await _sp(s);try{if(!ALMAC.pedido)pedirPersistencia().then(avisoPersistencia);
  if(CURRENT&&CURRENT.id&&!avisados.has(CURRENT.id)){const t=await tamanoProyecto();if(t>TAM_AVISO){avisados.add(CURRENT.id);toast(`Proyecto grande (${tamTxt(t)}). Haz una copia de seguridad y vigila el espacio del dispositivo.`)}}}catch(e){}return r}}
-if(window.__mk)Object.assign(window.__mk,{mezclaOffline,exportarMp4,exportarMidi,compartirODescargar,marcaTexto,primingAAC,kitAbrir,kitLeer,piezaSintetica,verificarMp4,sincroniaArchivo,guardarVideo,listaVideos,pedirPersistencia,ALMAC,tamanoProyecto,escenaApp:(...a)=>escenaApp(...a)});if(window.__mk)Object.defineProperty(window.__mk,"origBuf",{get:()=>origBuf});
+if(window.__mk)Object.assign(window.__mk,{mezclaOffline,exportarMp4,exportarMidi,compartirODescargar,marcaTexto,primingAAC,crearPista,duplicarPista,eliminarPista,renombrarPista,cambiarInstrumento,colorPista,nombrePista,instDe,menuPista,exportarMidiPistas:()=>exportarMidi(),kitAbrir,kitLeer,piezaSintetica,verificarMp4,sincroniaArchivo,guardarVideo,listaVideos,pedirPersistencia,ALMAC,tamanoProyecto,escenaApp:(...a)=>escenaApp(...a)});if(window.__mk)Object.defineProperty(window.__mk,"origBuf",{get:()=>origBuf});if(window.__mk)Object.defineProperty(window.__mk,"PISTAS",{get:()=>PISTAS});
 
 qSync();
 syncVisual();
