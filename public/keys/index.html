@@ -2427,9 +2427,10 @@ let BP_WORKER_OFF=false,BP_ULTIMO_MOTOR=null;
 function bpFuentes(){const bin=atob(BP_W),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
   return {BPC,funciones:[bpInfer,bpArgMax,bpGlobalMax,bpInferredOnsets,bpNotes].map(f=>f.toString()),J:BP_J,W:u.buffer,tfUrl:BP_TF_URL,tfCdn:BP_TF_CDN}}
 /* autoprueba del Worker cuando la app está tranquila (4 s después de abrirla, con la pestaña visible) */
-setTimeout(function probarWorker(){if(document.hidden){setTimeout(probarWorker,4000);return}if(typeof MK!=='undefined'&&MK.Transcripcion)MK.Transcripcion.autoprueba(bpFuentes()).then(ok=>{if(!ok)BP_WORKER_OFF=true})},4000);
+/* en el iPhone no se prueba al abrir: cargar TensorFlow y el modelo en segundo plano ocupa mucha memoria y coincidía con las exportaciones */
+if(!IS_IOS)setTimeout(function probarWorker(){if(document.hidden){setTimeout(probarWorker,4000);return}if(typeof MK!=='undefined'&&MK.Transcripcion)MK.Transcripcion.autoprueba(bpFuentes()).then(ok=>{if(!ok)BP_WORKER_OFF=true})},4000);
 async function convertAudio(x22,onp){
-  if(!BP_WORKER_OFF&&typeof MK!=='undefined'&&MK.Transcripcion&&MK.Transcripcion.estadoPrueba==='ok'){try{const raw=await MK.Transcripcion.convertir(bpFuentes(),x22,onp);BP_ULTIMO_MOTOR='worker';return mkClean(raw)}catch(e){BP_WORKER_OFF=true;console.warn('Conversión en segundo plano no disponible:',e&&e.message)}}
+  if(!BP_WORKER_OFF&&typeof MK!=='undefined'&&MK.Transcripcion&&(MK.Transcripcion.estadoPrueba==='ok'||(IS_IOS&&MK.Transcripcion.estadoPrueba==='sin probar'))){try{const raw=await MK.Transcripcion.convertir(bpFuentes(),x22,onp);BP_ULTIMO_MOTOR='worker';if(IS_IOS)MK.Transcripcion.reiniciar();return mkClean(raw)}catch(e){BP_WORKER_OFF=true;if(IS_IOS)MK.Transcripcion.reiniciar();console.warn('Conversión en segundo plano no disponible:',e&&e.message)}}
   const {frames,onsets}=await bpInfer(x22,onp);BP_ULTIMO_MOTOR='pagina';return mkClean(bpNotes(frames,onsets))}
 
 /* ================= MYPIANOS + PIEZAS ================= */
@@ -3689,6 +3690,7 @@ async function primingAAC(){if(PRIMING_AAC!=null)return PRIMING_AAC;
  return PRIMING_AAC}
 async function exportarMp4(fmt,o){
  o=o||{};const onp=o.onp||(()=>{}),cancelado=o.cancelado||(()=>false),[W,H]=EXP_FMT[fmt]||EXP_FMT['9:16'],fps=30,T0=performance.now();
+ try{if(MK.Transcripcion&&(IS_IOS||MK.Transcripcion.estadoPrueba==='probando'))MK.Transcripcion.reiniciar()}catch(e){}
  const cfg=await elegirCodec(W,H,CALIDADES[o.calidad||CALIDAD].br);
  onp(0,'Mezclando el sonido…');
  const m=await mezclaOffline(48000,{onp:p=>onp(p*.12,'Mezclando el sonido…'),cancelado});
@@ -3930,8 +3932,8 @@ const KIT_PRUEBAS={
   const gl=await new Promise(ok=>{try{const u=URL.createObjectURL(new Blob(["try{const c=new OffscreenCanvas(1,1);postMessage({webgl2:!!c.getContext('webgl2'),webgl:!!new OffscreenCanvas(1,1).getContext('webgl')})}catch(e){postMessage({error:String(e)})}"],{type:'text/javascript'})),w=new Worker(u);w.onmessage=e=>{ok(e.data);w.terminate()};w.onerror=e=>{ok({error:e.message||'error'});w.terminate()};setTimeout(()=>ok({error:'sin respuesta'}),4000)}catch(e){ok({error:String(e)})}});
   const antes={estado:MK.Transcripcion.estadoPrueba,error:MK.Transcripcion.ultimoError};MK.Transcripcion.reiniciarPrueba();
   const t0=performance.now();let ok=false;try{ok=await MK.Transcripcion.autoprueba(bpFuentes())}catch(e){}
-  if(ok)BP_WORKER_OFF=false;
-  return {ok,resultadoAutoprueba:MK.Transcripcion.estadoPrueba,motivo:MK.Transcripcion.ultimoError,aceleracion:MK.Transcripcion.backend||null,workerWebGL:gl,alAbrirLaApp:antes,ms:Math.round(performance.now()-t0),nota:ok?'':'La conversión sigue funcionando en la página (algo más lenta y la pantalla se congela un momento).'}}},
+  if(ok)BP_WORKER_OFF=false;const motivo=MK.Transcripcion.ultimoError,backend=MK.Transcripcion.backend;if(IS_IOS)MK.Transcripcion.reiniciar();
+  return {ok,resultadoAutoprueba:ok?'ok':'no',motivo,aceleracion:backend||null,workerWebGL:gl,alAbrirLaApp:antes,ms:Math.round(performance.now()-t0),nota:ok?'':'La conversión sigue funcionando en la página (algo más lenta y la pantalla se congela un momento).'}}},
  sync:{nombre:'Sincronía dentro del archivo',f:async()=>({...(await sincroniaArchivo()),audioEnVivo:datosAudioVivo()})},
  e30:{nombre:'Exportar 30 s',dur:30},e180:{nombre:'Exportar 3 min',dur:180},e300:{nombre:'Exportar 5 min',dur:300},
  fondo:{nombre:'Vídeo de fondo',f:async(onp)=>{const f=await videoDePrueba(),g1=await guardarVideo(f).catch(()=>null),g2=await guardarVideo(f).catch(()=>null);const el=await elementoVideo(f);const bk={vbg:st.vbg,notes};
@@ -3967,7 +3969,7 @@ const KIT_MANUAL=[
  ['exportar','Exportación MP4, WAV y MIDI','Exportar → marca vídeo, WAV y MIDI → Exportar → Compartir. Abre cada archivo en Fotos o Archivos.'],
  ['fondo_manual','Vídeo de fondo propio','Panel DEV → Vídeo de fondo → elige un vídeo de tu carrete → exporta 30 s.'],
  ['usabilidad','Facilidad de uso en el móvil','¿Algún botón pequeño, texto cortado o paso confuso? Escríbelo en la nota.']];
-function kitTexto(R){const L=['Mont Keys · Pruebas del iPhone · '+new Date().toLocaleString('es')];
+function kitTexto(R){const L=['Mont Keys · Pruebas del iPhone (v. iphone-2) · '+new Date().toLocaleString('es')];
  for(const [id,nm] of KIT_MANUAL)for(const suf of ['','_bt']){const r=R['m_'+id+suf];if(r)L.push(`${r.estado==='ok'?'✅':'❌'} [manual] ${nm}${suf?' (con Bluetooth)':''}${r.nota?': '+r.nota:''}`)}
  for(const k of [...Object.keys(KIT_PRUEBAS),'mic','fotos']){for(const suf of ['','_bt']){const r=R[k+suf];if(!r)continue;const n=(KIT_PRUEBAS[k]&&KIT_PRUEBAS[k].nombre)||(k==='mic'?'Micrófono':'Compartir → Fotos');
   const {estado,...resto}=r;L.push(`${estado==='ok'?'✅':estado==='en curso'?(resto.pasoASegundoPlano?'⚠️ NO TERMINÓ: la app pasó a segundo plano (pantalla bloqueada o cambio de app)':'⚠️ NO TERMINÓ con la app en primer plano (probable falta de memoria)'):'❌'} ${n}${suf?' (con Bluetooth)':''}: ${JSON.stringify(resto)}`)}}
@@ -3976,7 +3978,7 @@ async function kitAbrir(){
  const R=kitLeer();
  const fila=k=>{const P=KIT_PRUEBAS[k]||{nombre:k==='mic'?'Micrófono (graba 5 s: toca algo en tu piano)':'Compartir → Fotos'},r=R[k],rb=R[k+'_bt'],ic=x=>!x?'·':x.estado==='ok'?'✅':x.estado==='en curso'?'⚠️':'❌';
   return `<div class="toggle" style="align-items:center"><span>${P.nombre}<small id="kitR_${k}">${ic(r)} sin Bluetooth · ${ic(rb)} con Bluetooth</small></span>${k==='fotos'?'':`<button class="ghost" type="button" data-kit="${k}" style="flex:none;width:auto;padding:6px 12px">Probar</button>`}</div>`};
- sheet(`<h3>Pruebas del iPhone</h3><p style="font-size:12px;margin:0 0 6px">Todo se mide automáticamente; no hace falta escuchar. Mantén la app abierta y en primer plano. Las exportaciones largas tardan varios minutos.</p>
+ sheet(`<h3>Pruebas del iPhone <small style="font:600 10px var(--mono);opacity:.6">v. iphone-2</small></h3><p style="font-size:12px;margin:0 0 6px">Todo se mide automáticamente; no hace falta escuchar. Mantén la app abierta y en primer plano. Las exportaciones largas tardan varios minutos.</p>
   <div class="toggle"><span>Ahora tengo conectados auriculares o audífonos Bluetooth<small>Los resultados se guardan aparte para comparar</small></span><input type="checkbox" class="sw2" id="kitBT"></div>
   <button class="cta" type="button" id="kitTodo">Probar todo (sin micrófono)</button><p id="kitMsg" style="font:600 12px var(--mono);margin:8px 0"></p>
   ${[...Object.keys(KIT_PRUEBAS),'mic','fotos'].map(fila).join('')}
@@ -4000,7 +4002,7 @@ async function kitAbrir(){
  async function bloquear(fn){if(KIT_OCUPADO)return;KIT_OCUPADO=true;try{if(navigator.wakeLock)wl=await navigator.wakeLock.request('screen').catch(()=>null)}catch(e){}$('#closeSheet').hidden=true;
   try{await fn()}finally{KIT_OCUPADO=false;$('#closeSheet').hidden=false;try{wl&&wl.release()}catch(e){}msg('Terminado.')}}
  $$('[data-kit]').forEach(b=>b.onclick=()=>bloquear(()=>correr(b.dataset.kit)));
- $('#kitTodo').onclick=()=>bloquear(async()=>{for(const k of ['info','worker','sync','proyecto','fondo','e30','e180','e300'])await correr(k)});
+ $('#kitTodo').onclick=()=>bloquear(async()=>{for(const k of ['info','sync','proyecto','fondo','e30','e180','e300','worker'])await correr(k)});
  $('#kitFotos').onclick=async()=>{if(!KIT_ULTIMO){toast('Primero ejecuta «Exportar 30 s».');return}const r=await compartirODescargar([{blob:KIT_ULTIMO,nombre:'Prueba Mont Keys 30 s.mp4'}]);msg('Compartir: '+r)};
  const manual=(id,ok)=>{const R=kitLeer();R['m_'+id+suf()]={estado:ok?'ok':'fallo',nota:($('#kitN_'+id).value||'').trim().slice(0,300),fecha:new Date().toISOString()};kitGuardar(R);$('#kitM_'+id).textContent=ok?'✅':'❌';refrescar()};
  $$('[data-mok]').forEach(b=>b.onclick=()=>manual(b.dataset.mok,true));$$('[data-mko]').forEach(b=>b.onclick=()=>manual(b.dataset.mko,false));
