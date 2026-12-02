@@ -3487,9 +3487,12 @@ function exportarMidi(){
 }
 
 const u8de=d=>d instanceof ArrayBuffer?new Uint8Array(d.slice(0)):new Uint8Array(d.buffer,d.byteOffset,d.byteLength).slice();
-async function elegirCodec(W,H){
+/* D2: tres niveles de calidad (sin restricciones comerciales por ahora) */
+const CALIDADES={ligera:{nombre:'Ligera',br:2.5e6},estandar:{nombre:'Estándar',br:4e6},alta:{nombre:'Alta',br:8e6}};
+let CALIDAD='estandar';try{const c=localStorage.getItem('mk_calidad');if(CALIDADES[c])CALIDAD=c}catch(e){}
+async function elegirCodec(W,H,br){
  if(typeof VideoEncoder==='undefined'||typeof AudioEncoder==='undefined')return null;
- for(const codec of ['avc1.640028','avc1.4d0028','avc1.42e028']){const c={codec,width:W,height:H,bitrate:6e6,framerate:30,avc:{format:'avc'},latencyMode:'quality'};try{const r=await VideoEncoder.isConfigSupported(c);if(r&&r.supported)return c}catch(e){}}
+ for(const codec of ['avc1.640028','avc1.4d0028','avc1.42e028']){const c={codec,width:W,height:H,bitrate:br||CALIDADES[CALIDAD].br,framerate:30,avc:{format:'avc'},latencyMode:'quality'};try{const r=await VideoEncoder.isConfigSupported(c);if(r&&r.supported)return c}catch(e){}}
  return null;
 }
 /* el vídeo de fondo se exporta desde una copia propia del <video>: la vista en vivo no puede moverlo mientras tanto */
@@ -3520,7 +3523,7 @@ async function primingAAC(){if(PRIMING_AAC!=null)return PRIMING_AAC;
  return PRIMING_AAC}
 async function exportarMp4(fmt,o){
  o=o||{};const onp=o.onp||(()=>{}),cancelado=o.cancelado||(()=>false),[W,H]=EXP_FMT[fmt]||EXP_FMT['9:16'],fps=30,T0=performance.now();
- const cfg=await elegirCodec(W,H);
+ const cfg=await elegirCodec(W,H,CALIDADES[o.calidad||CALIDAD].br);
  onp(0,'Mezclando el sonido…');
  const m=await mezclaOffline(48000,{onp:p=>onp(p*.12,'Mezclando el sonido…'),cancelado});
  if(o.hasta&&m.dur>o.hasta){m.canales=m.canales.map(c=>c.subarray(0,Math.round(o.hasta*48000)));m.dur=o.hasta}
@@ -3553,7 +3556,7 @@ async function exportarMp4(fmt,o){
   onp(.99,'Guardando el archivo…');
   if(!mx.o.avcC)throw new Error('el codificador no entregó su configuración H.264');
   const blob=new Blob(mx.cerrar(),{type:'video/mp4'});
-  Object.assign(est,{metodo:'WebCodecs',totalMs:Math.round(performance.now()-T0),mezclaMs:m.ms,bytes:blob.size,duracion:+m.dur.toFixed(2),salidas,perdidos:N-salidas,dibujoMedio:+(est.dibujoMs/N).toFixed(1),dibujoMax:+est.dibujoMax.toFixed(1),esperaMs:Math.round(est.esperaMs),erroresAudio:m.errores,pico:m.pico,priming:mx.o.primingExtra,retardoLimitador:m.retardo,W,H});
+  Object.assign(est,{metodo:'WebCodecs',calidad:o.calidad||CALIDAD,mbps:CALIDADES[o.calidad||CALIDAD].br/1e6,totalMs:Math.round(performance.now()-T0),mezclaMs:m.ms,bytes:blob.size,duracion:+m.dur.toFixed(2),salidas,perdidos:N-salidas,dibujoMedio:+(est.dibujoMs/N).toFixed(1),dibujoMax:+est.dibujoMax.toFixed(1),esperaMs:Math.round(est.esperaMs),erroresAudio:m.errores,pico:m.pico,priming:mx.o.primingExtra,retardoLimitador:m.retardo,W,H});
   delete est.dibujoMs;onp(1,'Listo');
   return {blob,est};
  }finally{cerrar()}
@@ -3566,7 +3569,7 @@ async function exportarConMediaRecorder(W,H,m,esc,o,onp,cancelado,T0){
  const actx=new (window.AudioContext||window.webkitAudioContext)({sampleRate:48000}),b=actx.createBuffer(2,m.canales[0].length,48000);b.copyToChannel(m.canales[0],0);b.copyToChannel(m.canales[1],1);
  const src=actx.createBufferSource();src.buffer=b;const dest=actx.createMediaStreamDestination();src.connect(dest);stream.addTrack(dest.stream.getAudioTracks()[0]);
  const mime=['video/mp4;codecs=avc1,mp4a','video/mp4','video/webm;codecs=vp9,opus','video/webm'].find(x=>MediaRecorder.isTypeSupported(x))||'';
- const rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:6e6,audioBitsPerSecond:192000}:{}),partes=[];rec.ondataavailable=e=>{if(e.data&&e.data.size)partes.push(e.data)};
+ const rec=new MediaRecorder(stream,mime?{mimeType:mime,videoBitsPerSecond:CALIDADES[CALIDAD].br,audioBitsPerSecond:192000}:{}),partes=[];rec.ondataavailable=e=>{if(e.data&&e.data.size)partes.push(e.data)};
  const fin=new Promise(r=>rec.onstop=r);
  fotogramaExport(g,W,H,esc,0,o);try{await actx.resume()}catch(e){}rec.start(1000);const ini=actx.currentTime+.1;src.start(ini);
  let cancel=false;
@@ -3593,9 +3596,19 @@ function nombreBase(){return (($('#title').value||(CURRENT&&CURRENT.titulo)||'Mo
  const btn=$('#doExport');if(!btn)return;
  const box=document.createElement('div');
  box.innerHTML=`<div class="toggle"><span>Vídeo MP4 1080p<small>30 fotogramas por segundo, con sonido a 48 kHz</small></span><input type="checkbox" class="sw2" id="exVid" checked></div>
+ <p class="label" style="margin:6px 0 4px">Calidad del vídeo</p><div class="chips" id="exCal">${Object.entries(CALIDADES).map(([k,c])=>`<button class="chip" type="button" data-k="${k}" aria-pressed="${k===CALIDAD}">${c.nombre} · ${String(c.br/1e6).replace('.',',')} Mbps</button>`).join('')}</div>
  <div class="toggle"><span>Audio WAV<small>Mezcla sin pérdida · <select id="exSr" aria-label="Frecuencia del WAV" style="font:inherit;background:transparent;color:inherit;border:1px solid rgba(255,255,255,.25);border-radius:6px;padding:1px 4px"><option value="44100">44,1 kHz</option><option value="48000">48 kHz</option></select></small></span><input type="checkbox" class="sw2" id="exWav"></div>
  <div class="toggle"><span>Notas en horizontal<small>El teclado a la izquierda (independiente del formato del vídeo)</small></span><input type="checkbox" class="sw2" id="exHoriz"></div>`;
  btn.parentNode.insertBefore(box,btn);btn.textContent='Exportar';
+ const est=document.createElement('p');est.id='exEst';est.style.cssText='font-size:12px;opacity:.8;margin:6px 0 8px;text-align:center';btn.parentNode.insertBefore(est,btn);
+ /* estimación del tamaño final antes de exportar (vídeo a la calidad elegida + audio AAC; WAV sin comprimir) */
+ const estimar=()=>{try{const d=expFin()+Math.min(3,expCola()*.5);let b=0;const p=[];
+  if($('#exVid').checked){const v=d*(CALIDADES[CALIDAD].br+192000)/8;b+=v;p.push('vídeo '+tamTxt(v))}
+  if($('#exWav').checked){const w=d*(+$('#exSr').value)*4;b+=w;p.push('WAV '+tamTxt(w))}
+  est.textContent=b?`Tamaño estimado: hasta ≈ ${tamTxt(b)}${p.length>1?' ('+p.join(' + ')+')':''} · duración ${fmt(d)}`:''}catch(e){est.textContent=''}};
+ $$('#exCal .chip').forEach(b=>b.onclick=()=>{CALIDAD=b.dataset.k;try{localStorage.setItem('mk_calidad',CALIDAD)}catch(e){}$$('#exCal .chip').forEach(x=>x.setAttribute('aria-pressed',x===b));estimar()});
+ ['#exVid','#exWav','#exSr'].forEach(id=>$(id).addEventListener('change',estimar));
+ {const _go=go;go=function(v){_go(v);if(v==='export')estimar()}}estimar();
  const mid=$('#midi');if(mid){const s=mid.closest('.toggle').querySelector('span');if(s)s.firstChild.textContent='Archivo MIDI multipista'}
  const wmN=$('#wmNote');if(wmN)wmN.textContent='Discreta, arriba a la derecha · se quita con Pro';
  let cancelar=false;
@@ -3610,7 +3623,7 @@ function nombreBase(){return (($('#title').value||(CURRENT&&CURRENT.titulo)||'Mo
   const archivos=[],base=nombreBase(),T0=performance.now(),info=[];
   try{
    const n=(quiere.vid?1:0)+(quiere.wav?1:0)+(quiere.midi?1:0);let k=0;const sub=(p,msg)=>onp((k+p)/n,msg);
-   if(quiere.vid){const r=await exportarMp4(st.fmt,{onp:sub,cancelado:()=>cancelar,marca:$('#wm').checked,titulo:$('#title').value.trim(),textoFinal:$('#endtext').value.trim(),orientacion:$('#exHoriz').checked?'horizontal':'vertical'});
+   if(quiere.vid){const r=await exportarMp4(st.fmt,{calidad:CALIDAD,onp:sub,cancelado:()=>cancelar,marca:$('#wm').checked,titulo:$('#title').value.trim(),textoFinal:$('#endtext').value.trim(),orientacion:$('#exHoriz').checked?'horizontal':'vertical'});
     const ext=r.blob.type.includes('webm')?'webm':'mp4';archivos.push({blob:r.blob,nombre:`${base} (${st.fmt.replace(':','x')}).${ext}`});info.push(r.est);window.__exportEst=r.est;k++}
    if(quiere.wav){const sr=+$('#exSr').value;sub(0,'Mezclando el audio WAV…');const m=await mezclaOffline(sr,{onp:p=>sub(p,'Mezclando el audio WAV…'),cancelado:()=>cancelar});
     archivos.push({blob:new Blob([MK.Exportar.wav(m.canales,sr,16)],{type:'audio/wav'}),nombre:`${base}.wav`});info.push({metodo:'WAV',sr,duracion:+m.dur.toFixed(2),mezclaMs:m.ms});k++}
