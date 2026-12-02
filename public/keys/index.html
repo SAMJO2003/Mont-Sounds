@@ -1192,7 +1192,7 @@ self.onmessage=async e=>{
   /* x22: Float32Array a 22.050 Hz · devuelve las notas en bruto de Basic Pitch ({s,e,p,amp}) */
   async function convertir(fuentes, x22, onp, vigilanteMs) {
     const be = await iniciar(fuentes);
-    if (be !== 'webgl') throw new Error('el Worker no tiene aceleración gráfica (' + be + ')');
+    if (be !== 'webgl') throw new Error('el Worker no tiene aceleración gráfica (backend: ' + be + ')');
     const id = ++nId, copia = x22.slice().buffer;
     return new Promise((ok, ko) => {
       /* vigilante: si el Worker no avanza en 20 s, se cierra y la app convierte en la página (nunca se queda colgada) */
@@ -1203,16 +1203,18 @@ self.onmessage=async e=>{
   }
 
   /* autoprueba: 1 s de audio con un límite corto. Solo si pasa se usa el Worker para las conversiones reales. */
-  let estadoPrueba = 'sin probar';
+  let estadoPrueba = 'sin probar', ultimoError = null;
   async function autoprueba(fuentes) {
     if (estadoPrueba !== 'sin probar') return estadoPrueba === 'ok';
     estadoPrueba = 'probando';
     try { const x = new Float32Array(22050); for (let i = 0; i < x.length; i++) x[i] = Math.sin(i * .1254) * .2; await convertir(fuentes, x, null, 8000); estadoPrueba = 'ok'; }
-    catch (e) { estadoPrueba = 'no'; reiniciar(); }
+    catch (e) { estadoPrueba = 'no'; ultimoError = String((e && e.message) || e).slice(0, 200); reiniciar(); }
     return estadoPrueba === 'ok';
   }
   function reiniciar() { try { worker && worker.terminate(); } catch (e) {} worker = null; listo = null; backend = null; }
-  MK.Transcripcion = { iniciar, convertir, reiniciar, autoprueba, get estadoPrueba() { return estadoPrueba; }, get backend() { return backend; } };
+  /* para el kit del iPhone: volver a probar desde cero y conocer el motivo de un fallo */
+  function reiniciarPrueba() { estadoPrueba = 'sin probar'; ultimoError = null; reiniciar(); }
+  MK.Transcripcion = { iniciar, convertir, reiniciar, autoprueba, reiniciarPrueba, get estadoPrueba() { return estadoPrueba; }, get ultimoError() { return ultimoError; }, get backend() { return backend; } };
 })();
 
 /* ==== nucleo/exportar.js ==== */
@@ -1287,14 +1289,31 @@ self.onmessage=async e=>{
     constructor(o) {  // o: {ancho, alto, fps, avcC, sr, canales, asc}
       this.o = o; this.v = []; this.a = []; this.vBytes = 0; this.aBytes = 0; this.vEscala = 90000; this.vDur = Math.round(90000 / o.fps);
     }
-    video(datos, ptsUs, clave) { this.v.push({ d: datos, pts: Math.round(ptsUs * this.vEscala / 1e6), k: !!clave }); this.vBytes += datos.length; }
+    /* en modo progresivo no se guardan los datos del fotograma: el llamador los escribe en disco y aquí solo queda su tamaño */
+    video(datos, ptsUs, clave) { this.v.push({ d: this.progresivo ? null : datos, n: datos.length, pts: Math.round(ptsUs * this.vEscala / 1e6), k: !!clave }); this.vBytes += datos.length; }
     audio(datos, ptsUs, durUs) { this.a.push({ d: datos, pts: ptsUs, dur: durUs != null ? Math.round(durUs * this.o.sr / 1e6) : 1024 }); this.aBytes += datos.length; }
     get bytes() { return this.vBytes + this.aBytes; }
-    /* devuelve las partes para new Blob(partes, {type:'video/mp4'}) */
+    _ftyp() { return caja('ftyp', txt('isom'), u32(0x200), txt('isom'), txt('iso2'), txt('avc1'), txt('mp41')); }
+    /* devuelve las partes para new Blob(partes, {type:'video/mp4'}) — todo en memoria (vídeo y luego audio) */
     cerrar() {
-      const o = this.o, ftyp = caja('ftyp', txt('isom'), u32(0x200), txt('isom'), txt('iso2'), txt('avc1'), txt('mp41'));
-      const total = 8 + this.vBytes + this.aBytes; if (total > 0xFFFFFFFF) throw new Error('el vídeo supera 4 GB');
-      const offV = ftyp.length + 8, offA = offV + this.vBytes;
+      const ftyp = this._ftyp(), total = 8 + this.vBytes + this.aBytes; if (total > 0xFFFFFFFF) throw new Error('el vídeo supera 4 GB');
+      const offV = ftyp.length + 8, offA = offV + this.vBytes, moov = this._moov(offV, offA);
+      const trozos = [ftyp, unir([u32(total), txt('mdat')]), ...this.v.map(c => c.d), ...this.a.map(c => c.d), moov];
+      this.v = []; this.a = []; return trozos;
+    }
+    /* ESCRITURA PROGRESIVA (para no acumular el vídeo en memoria): el audio, pequeño, va primero en el archivo;
+       después cada fotograma se escribe en disco al salir del codificador; al final se añade el índice (moov)
+       y se corrige el tamaño de mdat. Orden en el archivo: ftyp · mdat[audio · vídeo] · moov */
+    prefijoProgresivo() {
+      const ftyp = this._ftyp(); this._pf = { ftyp: ftyp.length, offA: ftyp.length + 8, offV: ftyp.length + 8 + this.aBytes };
+      const out = unir([ftyp, u32(0), txt('mdat'), ...this.a.map(c => c.d)]); this.a.forEach(c => { c.n = c.d.length; c.d = null; }); this.progresivo = true; return out;
+    }
+    finProgresivo() {
+      const total = 8 + this.aBytes + this.vBytes; if (total > 0xFFFFFFFF) throw new Error('el vídeo supera 4 GB');
+      const moov = this._moov(this._pf.offV, this._pf.offA); return { moov, posTamMdat: this._pf.ftyp, tamMdat: u32(total) };
+    }
+    _moov(offV, offA) {
+      const o = this.o, tam = c => c.n != null ? c.n : c.d.length;
       // vídeo: orden de decodificación = orden de salida; dts = i·dur; desfase de composición = pts − dts
       const N = this.v.length, off = this.v.map((c, i) => c.pts - i * this.vDur), minOff = Math.min(0, ...off), conCtts = off.some(x => x !== off[0]) || off[0] !== 0;
       const despl = conCtts ? -minOff : 0; const ctts = off.map(x => x + despl);
@@ -1306,12 +1325,11 @@ self.onmessage=async e=>{
       const stblV = caja('stbl', cajaF('stsd', 0, 0, u32(1), avc1), stts(this.v.map(() => this.vDur)),
         ...(conCtts ? [cajaF('ctts', 0, 0, u32(N), ...ctts.flatMap(x => [u32(1), u32(x)]))] : []),
         cajaF('stss', 0, 0, u32(this.v.filter(c => c.k).length), ...this.v.map((c, i) => c.k ? u32(i + 1) : null).filter(Boolean)),
-        cajaF('stsc', 0, 0, u32(1), u32(1), u32(N), u32(1)), cajaF('stsz', 0, 0, u32(0), u32(N), ...this.v.map(c => u32(c.d.length))), cajaF('stco', 0, 0, u32(1), u32(offV)));
+        cajaF('stsc', 0, 0, u32(1), u32(1), u32(N), u32(1)), cajaF('stsz', 0, 0, u32(0), u32(N), ...this.v.map(c => u32(tam(c)))), cajaF('stco', 0, 0, u32(1), u32(offV)));
       const trakV = caja('trak', cajaF('tkhd', 0, 3, u32(0), u32(0), u32(1), u32(0), u32(durVms), ceros(8), u16(0), u16(0), u16(0), u16(0), MATRIZ, u32(o.ancho << 16), u32(o.alto << 16)),
         elst(durVms, despl),
         caja('mdia', cajaF('mdhd', 0, 0, u32(0), u32(0), u32(this.vEscala), u32(durV), u16(0x55C4), u16(0)), cajaF('hdlr', 0, 0, u32(0), txt('vide'), ceros(12), txt('Mont Keys video\0')),
           caja('minf', cajaF('vmhd', 0, 1, ceros(8)), dref, stblV)));
-      const trozos = [ftyp, unir([u32(total), txt('mdat')]), ...this.v.map(c => c.d)];
       let trakA = null;
       if (this.a.length) {
         const M = this.a.length, prim = Math.max(0, Math.round(-(this.a[0].pts || 0) * o.sr / 1e6)) + (o.primingExtra || 0);
@@ -1320,18 +1338,15 @@ self.onmessage=async e=>{
         const esds = cajaF('esds', 0, 0, u8(3), u8(23 + lenDSI), u16(1), u8(0), u8(4), u8(15 + lenDSI), u8(0x40), u8(0x15), ceros(3), u32(o.bitrateA || 192000), u32(o.bitrateA || 192000), u8(5), u8(lenDSI), ascB, u8(6), u8(1), u8(2));
         const mp4a = caja('mp4a', ceros(6), u16(1), ceros(8), u16(o.canales), u16(16), u16(0), u16(0), u32(o.sr << 16 >>> 0), esds);
         const stblA = caja('stbl', cajaF('stsd', 0, 0, u32(1), mp4a), stts(this.a.map(c => c.dur)), cajaF('stsc', 0, 0, u32(1), u32(1), u32(M), u32(1)),
-          cajaF('stsz', 0, 0, u32(0), u32(M), ...this.a.map(c => u32(c.d.length))), cajaF('stco', 0, 0, u32(1), u32(offA)));
+          cajaF('stsz', 0, 0, u32(0), u32(M), ...this.a.map(c => u32(tam(c)))), cajaF('stco', 0, 0, u32(1), u32(offA)));
         trakA = caja('trak', cajaF('tkhd', 0, 3, u32(0), u32(0), u32(2), u32(0), u32(durAms), ceros(8), u16(0), u16(1), u16(0x0100), u16(0), MATRIZ, u32(0), u32(0)),
           elst(durAms, prim),
           caja('mdia', cajaF('mdhd', 0, 0, u32(0), u32(0), u32(o.sr), u32(durA), u16(0x55C4), u16(0)), cajaF('hdlr', 0, 0, u32(0), txt('soun'), ceros(12), txt('Mont Keys audio\0')),
             caja('minf', cajaF('smhd', 0, 0, ceros(4)), dref, stblA)));
-        trozos.push(...this.a.map(c => c.d));
       }
       const durMs = Math.max(durVms, trakA ? Math.round(this.a.reduce((s, c) => s + c.dur, 0) * 1000 / o.sr) : 0);
       const mvhd = cajaF('mvhd', 0, 0, u32(0), u32(0), u32(1000), u32(durMs), u32(0x00010000), u16(0x0100), ceros(10), MATRIZ, ceros(24), u32(trakA ? 3 : 2));
-      trozos.push(caja('moov', mvhd, trakV, ...(trakA ? [trakA] : [])));
-      this.v = []; this.a = [];   // libera la memoria de los trozos (ya están en 'trozos')
-      return trozos;
+      return caja('moov', mvhd, trakV, ...(trakA ? [trakA] : []));
     }
   }
 
@@ -1355,11 +1370,11 @@ self.onmessage=async e=>{
       const stsz = ruta(stbl, 'stsz'), fijo = u32a(stsz.i + 12), n = u32a(stsz.i + 16), tam = []; for (let k = 0; k < n; k++) tam.push(fijo || u32a(stsz.i + 20 + 4 * k));
       const stco = ruta(stbl, 'stco'), co64 = ruta(stbl, 'co64'), offs = []; if (stco) { const m = u32a(stco.i + 12); for (let k = 0; k < m; k++) offs.push(u32a(stco.i + 16 + 4 * k)); } else if (co64) { const m = u32a(co64.i + 12); for (let k = 0; k < m; k++) offs.push(u32a(co64.i + 20 + 8 * k)); }
       const stsc = ruta(stbl, 'stsc'), ne = u32a(stsc.i + 12), ent = []; for (let k = 0; k < ne; k++) ent.push([u32a(stsc.i + 16 + 12 * k), u32a(stsc.i + 20 + 12 * k)]);
-      const muestras = []; let s = 0;
-      for (let c = 0; c < offs.length && s < n; c++) { let spc = ent[0][1]; for (const e of ent) if (c + 1 >= e[0]) spc = e[1]; let o = offs[c]; for (let k = 0; k < spc && s < n; k++) { muestras.push(b.subarray(o, o + tam[s])); o += tam[s]; s++; } }
-      const stss = ruta(stbl, 'stss'), claves = stss ? u32a(stss.i + 12) : n;
+      const muestras = [], pos = []; let s = 0;
+      for (let c = 0; c < offs.length && s < n; c++) { let spc = ent[0][1]; for (const e of ent) if (c + 1 >= e[0]) spc = e[1]; let o = offs[c]; for (let k = 0; k < spc && s < n; k++) { muestras.push(b.subarray(o, o + tam[s])); pos.push([o, tam[s]]); o += tam[s]; s++; } }
+      const stss = ruta(stbl, 'stss'), claves = stss ? u32a(stss.i + 12) : n, clavesIdx = []; if (stss) for (let k = 0; k < claves; k++) clavesIdx.push(u32a(stss.i + 16 + 4 * k) - 1);
       const stts = ruta(stbl, 'stts'), durs = []; { const m = u32a(stts.i + 12); for (let k = 0; k < m; k++) { const c = u32a(stts.i + 16 + 8 * k), d = u32a(stts.i + 20 + 8 * k); for (let j = 0; j < c; j++) durs.push(d); } }
-      const P = { tipo, escala, dur, mediaT, muestras, durs, claves };
+      const P = { tipo, escala, dur, mediaT, muestras, pos, durs, claves, clavesIdx };
       const stsd = ruta(stbl, 'stsd'), ent0 = cajas(b, stsd.i + 16, stsd.i + stsd.n)[0];
       if (tipo === 'vide') { P.ancho = v.getUint16(ent0.i + 32); P.alto = v.getUint16(ent0.i + 34); const av = hijo(ent0.i + 86, ent0.i + ent0.n, 'avcC'); if (av) P.avcC = b.slice(av.i + 8, av.i + av.n); }
       if (tipo === 'soun') { P.canales = v.getUint16(ent0.i + 24); P.sr = v.getUint32(ent0.i + 32) >>> 16; const es = hijo(ent0.i + 36, ent0.i + ent0.n, 'esds');
@@ -3649,7 +3664,7 @@ async function elegirCodec(W,H,br){
 /* el vídeo de fondo se exporta desde una copia propia del <video>: la vista en vivo no puede moverlo mientras tanto */
 async function fondoIndependiente(esc){const F=esc.fondo;if(!F||F.tipo!=='video'||!F.elemento)return esc;
  const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';v.src=F.elemento.currentSrc||F.elemento.src;
- await new Promise(ok=>{v.onloadeddata=ok;v.onerror=ok;setTimeout(ok,5000)});esc.fondo={...F,elemento:v};return esc}
+ v.setAttribute('playsinline','');await new Promise(ok=>{v.onloadeddata=ok;v.onerror=ok;setTimeout(ok,5000)});await despertarVideo(v);esc.fondo={...F,elemento:v};return esc}
 async function escenaExport(W,H,o){
  const esc=escenaApp({textos:{marca:o.marca?marcaTexto():false},orientacion:o.orientacion||st.orient||'vertical'});
  return fondoIndependiente(esc);
@@ -3682,9 +3697,14 @@ async function exportarMp4(fmt,o){
  if(!cfg)return exportarConMediaRecorder(W,H,m,esc,dOpts,onp,cancelado,T0);
  const N=Math.ceil(m.dur*fps),mx=new MK.Exportar.Mp4({ancho:W,alto:H,fps,sr:48000,canales:2,bitrateA:192000,primingExtra:await primingAAC()});
  let err=null,salidas=0;const est={codec:cfg.codec,fotogramas:N,dibujoMs:0,dibujoMax:0,esperaMs:0};
- const ve=new VideoEncoder({output:(ch,meta)=>{if(meta&&meta.decoderConfig&&meta.decoderConfig.description&&!mx.o.avcC)mx.o.avcC=u8de(meta.decoderConfig.description);const d=new Uint8Array(ch.byteLength);ch.copyTo(d);mx.video(d,ch.timestamp,ch.type==='key');salidas++},error:e=>{err=e}});
+ /* D3: el vídeo se escribe por partes en el almacenamiento privado del navegador (OPFS) y no se acumula en memoria.
+    Si el navegador no lo permite, se usa la memoria como antes. */
+ const disco=await abrirDiscoExport();est.escritura=disco?'disco (OPFS)':'memoria';
+ const ve=new VideoEncoder({output:(ch,meta)=>{if(meta&&meta.decoderConfig&&meta.decoderConfig.description&&!mx.o.avcC)mx.o.avcC=u8de(meta.decoderConfig.description);const d=new Uint8Array(ch.byteLength);ch.copyTo(d);mx.video(d,ch.timestamp,ch.type==='key');salidas++;
+  if(disco){disco.pend++;disco.cola=disco.cola.then(()=>disco.w.write(d)).then(()=>{disco.pend--},e=>{disco.err=e;disco.pend--})}},error:e=>{err=e}});
  const ae=new AudioEncoder({output:(ch,meta)=>{if(meta&&meta.decoderConfig&&meta.decoderConfig.description&&!mx.o.asc)mx.o.asc=u8de(meta.decoderConfig.description);const d=new Uint8Array(ch.byteLength);ch.copyTo(d);mx.audio(d,ch.timestamp,ch.duration)},error:e=>{err=e}});
  const cerrar=()=>{try{ve.state!=='closed'&&ve.close()}catch(e){}try{ae.state!=='closed'&&ae.close()}catch(e){}};
+ let terminado=false;
  try{
   ve.configure(cfg);ae.configure({codec:'mp4a.40.2',sampleRate:48000,numberOfChannels:2,bitrate:192000});
   /* audio: trozos de 0,1 s */
@@ -3692,6 +3712,8 @@ async function exportarMp4(fmt,o){
   for(let i=0;i<L.length;i+=TR){const n=Math.min(TR,L.length-i),d=new Float32Array(n*2);d.set(L.subarray(i,i+n),0);d.set(R.subarray(i,i+n),n);
    const ad=new AudioData({format:'f32-planar',sampleRate:48000,numberOfFrames:n,numberOfChannels:2,timestamp:Math.round(i/48000*1e6),data:d});ae.encode(ad);ad.close()}
   await ae.flush();if(err)throw err;
+  m.canales=null;   /* el audio ya está codificado: se libera la mezcla (unos 70 MB en una pieza de 3 min) */
+  if(disco){disco.cola=disco.w.write(mx.prefijoProgresivo())}
   /* vídeo */
   const cv=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(W,H):Object.assign(document.createElement('canvas'),{width:W,height:H}),g=cv.getContext('2d',{alpha:false});
   const vfondo=esc.fondo&&esc.fondo.tipo==='video';
@@ -3700,18 +3722,28 @@ async function exportarMp4(fmt,o){
    const t=i/fps;if(vfondo)await MK.Visual.prepararFotograma(esc.fondo,t);
    const a=performance.now();fotogramaExport(g,W,H,esc,t,dOpts);const dd=performance.now()-a;est.dibujoMs+=dd;est.dibujoMax=Math.max(est.dibujoMax,dd);
    const fr=new VideoFrame(cv,{timestamp:Math.round(i*1e6/fps),duration:Math.round(1e6/fps)});ve.encode(fr,{keyFrame:i%60===0});fr.close();
-   const b=performance.now();while(ve.encodeQueueSize>4){await pausa(1);if(err)throw err}est.esperaMs+=performance.now()-b;
+   const b=performance.now();while(ve.encodeQueueSize>4||(disco&&disco.pend>8)){await pausa(1);if(err)throw err;if(disco&&disco.err)throw disco.err}est.esperaMs+=performance.now()-b;
    if(i%8===0){onp(.12+.86*i/N,`Creando el vídeo… ${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`);await pausa(0)}
   }
   await ve.flush();if(err)throw err;
   onp(.99,'Guardando el archivo…');
   if(!mx.o.avcC)throw new Error('el codificador no entregó su configuración H.264');
-  const blob=new Blob(mx.cerrar(),{type:'video/mp4'});
+  let blob;
+  if(disco){await disco.cola;if(disco.err)throw disco.err;const fin=mx.finProgresivo();await disco.w.write(fin.moov);await disco.w.write({type:'write',position:fin.posTamMdat,data:fin.tamMdat});await disco.w.close();blob=await disco.fh.getFile()}
+  else blob=new Blob(mx.cerrar(),{type:'video/mp4'});
+  terminado=true;
   Object.assign(est,{metodo:'WebCodecs',calidad:o.calidad||CALIDAD,mbps:CALIDADES[o.calidad||CALIDAD].br/1e6,totalMs:Math.round(performance.now()-T0),mezclaMs:m.ms,bytes:blob.size,duracion:+m.dur.toFixed(2),salidas,perdidos:N-salidas,dibujoMedio:+(est.dibujoMs/N).toFixed(1),dibujoMax:+est.dibujoMax.toFixed(1),esperaMs:Math.round(est.esperaMs),erroresAudio:m.errores,pico:m.pico,priming:mx.o.primingExtra,retardoLimitador:m.retardo,W,H});
   delete est.dibujoMs;onp(1,'Listo');
   return {blob,est};
- }finally{cerrar()}
+ }finally{cerrar();if(disco&&!terminado){try{await disco.w.abort()}catch(e){}try{await disco.dir.removeEntry(disco.nombre)}catch(e){}}}
 }
+async function abrirDiscoExport(){
+ try{if(!(navigator.storage&&navigator.storage.getDirectory&&typeof FileSystemFileHandle!=='undefined'&&'createWritable' in FileSystemFileHandle.prototype))return null;
+  const dir=await navigator.storage.getDirectory();
+  /* solo se conserva el último vídeo exportado (los anteriores ya se compartieron o descargaron) */
+  try{for await(const [n] of dir.entries())if(n.startsWith('mk-export-'))try{await dir.removeEntry(n)}catch(e){}}catch(e){}
+  const nombre='mk-export-'+Date.now()+'.mp4',fh=await dir.getFileHandle(nombre,{create:true}),w=await fh.createWritable();
+  return {dir,fh,w,nombre,cola:Promise.resolve(),pend:0,err:null}}catch(e){return null}}
 
 /* respaldo sin WebCodecs: se graba en tiempo real (dura lo mismo que la pieza) */
 async function exportarConMediaRecorder(W,H,m,esc,o,onp,cancelado,T0){
@@ -3813,7 +3845,8 @@ async function guardarVideo(file){
  return {id,duplicado:existe}}
 async function cargarVideo(id){const r=await vdbOp('readonly',s=>s.get(id));return r&&r.blob}
 async function listaVideos(){const o=[];try{const db=await vdb();await new Promise((ok,ko)=>{const tx=db.transaction('v','readonly'),c=tx.objectStore('v').openCursor();c.onsuccess=()=>{const x=c.result;if(!x){ok();return}o.push({id:x.key,nombre:x.value.nombre,bytes:x.value.bytes});x.continue()};c.onerror=()=>ko(c.error)})}catch(e){}return o}
-function elementoVideo(blob){return new Promise((ok,ko)=>{const v=document.createElement('video');v.muted=true;v.playsInline=true;v.setAttribute('playsinline','');v.preload='auto';v.src=URL.createObjectURL(blob);v.onloadeddata=()=>ok(v);v.onerror=()=>ko(new Error('no se pudo leer el vídeo'))})}
+async function despertarVideo(v){try{v.muted=true;const p=v.play();if(p&&p.then)await Promise.race([p,pausa(1500)]);v.pause();v.currentTime=0}catch(e){}return v}
+function elementoVideo(blob){return new Promise((ok,ko)=>{const v=document.createElement('video');v.muted=true;v.playsInline=true;v.setAttribute('playsinline','');v.preload='auto';v.src=URL.createObjectURL(blob);v.onloadeddata=()=>despertarVideo(v).then(ok);v.onerror=()=>ko(new Error('no se pudo leer el vídeo'))})}
 const VBG_DEF={tipo:'video',opacidad:.6,brillo:-.2,desenfoque:0,escala:1,despX:0,despY:0,velocidad:1,bucle:true,desfase:0,fundidoEntrada:0,fundidoSalida:0};
 const TAM_AVISO=100*1048576;
 async function tamanoProyecto(){let b=0;try{if(CURRENT&&CURRENT.audio&&typeof audioBytes==='function'){const a=await audioBytes(CURRENT.audio);if(a)b+=a.byteLength||a.length||0}}catch(e){}if(st.vbg&&st.vbg.bytes)b+=st.vbg.bytes;return b}
@@ -3847,14 +3880,23 @@ function piezaSintetica(seg){
   if(c%2)for(let k=0;k<4;k++)add(t+k*b,t+k*b+b*.8,A[k%3]+24+12,74,'R','flute')}
  return out}
 /* comprueba un MP4 exportado: estructura (sin leer el archivo entero si es grande), apertura en el reproductor y un fotograma */
+async function fotogramasDecodificados(blob,V,indices,w,h){const res={};if(typeof VideoDecoder==='undefined'||!V||!V.avcC)return res;
+ const hx=x=>x.toString(16).padStart(2,'0'),codec='avc1.'+hx(V.avcC[1])+hx(V.avcC[2])+hx(V.avcC[3]),max=Math.min(V.pos.length-1,Math.max(...indices)),claves=new Set(V.clavesIdx&&V.clavesIdx.length?V.clavesIdx:[0]);
+ const cv=document.createElement('canvas');cv.width=w;cv.height=h;const g=cv.getContext('2d');let k=0,fallo=null;
+ const dec=new VideoDecoder({output:f=>{const i=k++;if(indices.includes(i)){g.drawImage(f,0,0,w,h);res[i]=g.getImageData(0,0,w,h).data}f.close()},error:e=>{fallo=e}});
+ dec.configure({codec,description:V.avcC});
+ for(let i=0;i<=max;i++){const [o,n]=V.pos[i];const d=new Uint8Array(await blob.slice(o,o+n).arrayBuffer());dec.decode(new EncodedVideoChunk({type:claves.has(i)?'key':'delta',timestamp:Math.round(i*1e6/30),data:d}));if(dec.decodeQueueSize>6)await pausa(2);if(fallo)break}
+ try{await dec.flush()}catch(e){}try{dec.close()}catch(e){}if(fallo)res.error=String(fallo.message||fallo);return res}
 async function verificarMp4(blob){
  const R={};const cab=new Uint8Array(await blob.slice(0,64).arrayBuffer()),dv=new DataView(cab.buffer),fty=dv.getUint32(0),md=dv.getUint32(fty);
- const moovB=new Uint8Array(await blob.slice(fty+md).arrayBuffer());const m=MK.Exportar.leerMp4(moovB),V=m.video,A=m.audio;
+ const moovB=new Uint8Array(await blob.slice(fty+md).arrayBuffer()),pad=new Uint8Array(0);const m=MK.Exportar.leerMp4(moovB),V=m.video,A=m.audio;
  R.fotogramasArchivo=V.muestras.length;R.durVideo=+(V.durs.reduce((x,y)=>x+y,0)/V.escala).toFixed(2);R.durAudio=A?+((A.durs.reduce((x,y)=>x+y,0)-A.mediaT)/A.escala).toFixed(2):0;R.dim=V.ancho+'×'+V.alto;R.retardoAAC=A?A.mediaT:null;
  const el=document.createElement('video');el.muted=true;el.playsInline=true;el.setAttribute('playsinline','');el.preload='auto';el.src=URL.createObjectURL(blob);
  R.reproductor=await new Promise(ok=>{el.onloadedmetadata=()=>ok(true);el.onerror=()=>ok(false);setTimeout(()=>ok(false),15000)});
- if(R.reproductor){R.durReproductor=+el.duration.toFixed(2);try{el.currentTime=Math.min(el.duration/2,10);await new Promise(ok=>{el.onseeked=ok;setTimeout(ok,8000)});const c=document.createElement('canvas');c.width=54;c.height=96;const g=c.getContext('2d');g.drawImage(el,0,0,54,96);const d=g.getImageData(0,0,54,96).data;let l=0;for(let i=0;i<d.length;i+=4)l+=d[i]+d[i+1]+d[i+2];R.brilloFotograma=Math.round(l/(d.length/4*3))}catch(e){R.brilloFotograma=null}}
+ if(R.reproductor)R.durReproductor=+el.duration.toFixed(2);
  URL.revokeObjectURL(el.src);el.removeAttribute('src');el.load();
+ /* brillo de un fotograma (a los 10 s o a la mitad) leído con el decodificador del sistema: solo se leen del archivo los fotogramas necesarios */
+ try{const idx=Math.min(V.pos.length-1,300,Math.floor(V.pos.length/2)),F=await fotogramasDecodificados(blob,V,[idx],54,96);if(F[idx]){const d=F[idx];let l=0;for(let i=0;i<d.length;i+=4)l+=d[i]+d[i+1]+d[i+2];R.brilloFotograma=Math.round(l/(d.length/4*3))}else R.brilloFotograma=null;if(F.error)R.errorDecodificador=F.error}catch(e){R.brilloFotograma=null;R.errorDecodificador=String(e).slice(0,120)}
  R.ok=R.reproductor&&Math.abs(R.durVideo-R.durAudio)<.15&&(R.brilloFotograma==null||R.brilloFotograma>2);return R}
 /* sincronía verificada en el archivo: una nota a 1,000 s → se decodifica el audio del MP4 saltando el retardo declarado */
 async function sincroniaArchivo(){
@@ -3874,16 +3916,22 @@ async function videoDePrueba(){const W=640,H=360,mx=new MK.Exportar.Mp4({ancho:W
  ve.configure({codec:'avc1.42e01e',width:W,height:H,bitrate:1e6,framerate:30,avc:{format:'avc'}});const cv=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(W,H):Object.assign(document.createElement('canvas'),{width:W,height:H}),g=cv.getContext('2d');
  for(let i=0;i<120;i++){g.fillStyle=`hsl(${i*3},60%,35%)`;g.fillRect(0,0,W,H);g.fillStyle='#fff';g.fillRect((i/120)*W,H-40,24,40);const f=new VideoFrame(cv,{timestamp:i*33333});ve.encode(f,{keyFrame:i%30===0});f.close()}
  await ve.flush();ve.close();return new File(mx.cerrar(),'fondo-prueba-mont-keys.mp4',{type:'video/mp4'})}
-async function difFotogramas(blob,esc,tiempos){const v=document.createElement('video');v.muted=true;v.playsInline=true;v.src=URL.createObjectURL(blob);await new Promise(ok=>{v.onloadeddata=ok;setTimeout(ok,8000)});
+async function difFotogramas(blob,esc,tiempos){const B=new Uint8Array(await blob.arrayBuffer()),V=MK.Exportar.leerMp4(B).video,idx=tiempos.map(t=>Math.round(t*30)),DF=await fotogramasDecodificados(blob,V,idx,108,192);
  const W=108,H=192,a=document.createElement('canvas'),b=document.createElement('canvas');a.width=b.width=W;a.height=b.height=H;const ga=a.getContext('2d'),gb=b.getContext('2d'),big=document.createElement('canvas');big.width=1080;big.height=1920;const out=[];
  for(const t of tiempos){if(esc.fondo&&esc.fondo.tipo==='video')await MK.Visual.prepararFotograma(esc.fondo,t);MK.Visual.render(big.getContext('2d'),1080,1920,esc,t,{ta:t,dpr:1080/400,ocultas:st.hide||{}});ga.drawImage(big,0,0,W,H);
-  v.currentTime=t+.001;await new Promise(ok=>{v.onseeked=ok;setTimeout(ok,5000)});gb.drawImage(v,0,0,W,H);const x=ga.getImageData(0,0,W,H).data,y=gb.getImageData(0,0,W,H).data;let s=0;for(let i=0;i<x.length;i+=4)s+=Math.abs(x[i]-y[i])+Math.abs(x[i+1]-y[i+1])+Math.abs(x[i+2]-y[i+2]);out.push(+(s/(x.length/4*3)).toFixed(1))}
- URL.revokeObjectURL(v.src);return out}
+  const y=DF[Math.round(t*30)];if(!y){out.push(null);continue}const x=ga.getImageData(0,0,W,H).data;let s=0;for(let i=0;i<x.length;i+=4)s+=Math.abs(x[i]-y[i])+Math.abs(x[i+1]-y[i+1])+Math.abs(x[i+2]-y[i+2]);out.push(+(s/(x.length/4*3)).toFixed(1))}
+ return out}
 const KIT_PRUEBAS={
  info:{nombre:'Dispositivo y almacenamiento',f:async()=>{await ensureAudio();await pedirPersistencia();const ua=navigator.userAgent,ios=(ua.match(/OS (\d+)_(\d+)/)||[]).slice(1).join('.');
   return {ok:true,iOS:ios||null,navegador:ua.slice(0,120),nucleos:navigator.hardwareConcurrency||null,pantalla:screen.width+'×'+screen.height+' @'+devicePixelRatio,inicio:!!(navigator.standalone||matchMedia('(display-mode: standalone)').matches),
    webcodecs:typeof VideoEncoder!=='undefined'&&typeof AudioEncoder!=='undefined',offscreen:typeof OffscreenCanvas!=='undefined',proteccionDatos:ALMAC.persistente,usoMB:+(ALMAC.uso/1048576).toFixed(1),cuotaMB:Math.round(ALMAC.cuota/1048576),audio:datosAudioVivo()}}},
- worker:{nombre:'Conversión en segundo plano (Worker)',f:async()=>{const t0=performance.now();let ok=false;try{ok=await MK.Transcripcion.autoprueba(bpFuentes())}catch(e){}return {ok,resultadoAutoprueba:MK.Transcripcion.estadoPrueba,aceleracion:MK.Transcripcion.backend||null,ms:Math.round(performance.now()-t0)}}},
+ worker:{nombre:'Conversión en segundo plano (Worker)',f:async()=>{
+  /* diagnóstico: ¿tiene el Worker WebGL en OffscreenCanvas? (TensorFlow.js lo necesita para ir rápido) */
+  const gl=await new Promise(ok=>{try{const u=URL.createObjectURL(new Blob(["try{const c=new OffscreenCanvas(1,1);postMessage({webgl2:!!c.getContext('webgl2'),webgl:!!new OffscreenCanvas(1,1).getContext('webgl')})}catch(e){postMessage({error:String(e)})}"],{type:'text/javascript'})),w=new Worker(u);w.onmessage=e=>{ok(e.data);w.terminate()};w.onerror=e=>{ok({error:e.message||'error'});w.terminate()};setTimeout(()=>ok({error:'sin respuesta'}),4000)}catch(e){ok({error:String(e)})}});
+  const antes={estado:MK.Transcripcion.estadoPrueba,error:MK.Transcripcion.ultimoError};MK.Transcripcion.reiniciarPrueba();
+  const t0=performance.now();let ok=false;try{ok=await MK.Transcripcion.autoprueba(bpFuentes())}catch(e){}
+  if(ok)BP_WORKER_OFF=false;
+  return {ok,resultadoAutoprueba:MK.Transcripcion.estadoPrueba,motivo:MK.Transcripcion.ultimoError,aceleracion:MK.Transcripcion.backend||null,workerWebGL:gl,alAbrirLaApp:antes,ms:Math.round(performance.now()-t0),nota:ok?'':'La conversión sigue funcionando en la página (algo más lenta y la pantalla se congela un momento).'}}},
  sync:{nombre:'Sincronía dentro del archivo',f:async()=>({...(await sincroniaArchivo()),audioEnVivo:datosAudioVivo()})},
  e30:{nombre:'Exportar 30 s',dur:30},e180:{nombre:'Exportar 3 min',dur:180},e300:{nombre:'Exportar 5 min',dur:300},
  fondo:{nombre:'Vídeo de fondo',f:async(onp)=>{const f=await videoDePrueba(),g1=await guardarVideo(f).catch(()=>null),g2=await guardarVideo(f).catch(()=>null);const el=await elementoVideo(f);const bk={vbg:st.vbg,notes};
@@ -3898,7 +3946,7 @@ async function kitExportar(seg,onp){const bk={notes,piano:st.piano,plant:st.plan
  try{notes=piezaSintetica(seg);st.piano='cola';st.plantillaDev='golden';st.amb=MK.Visual.PLANTILLAS.golden.ambiente.map(a=>({...a}));st.vbg=null;
   const r=await exportarMp4('9:16',{calidad:'estandar',marca:true,titulo:'Prueba',onp});const ver=await verificarMp4(r.blob);const E=r.est;
   if(seg===30)KIT_ULTIMO=r.blob;
-  return {ok:ver.ok&&E.perdidos===0,tiempo:segTxt(E.totalMs),totalMs:E.totalMs,mezclaMs:E.mezclaMs,MB:+(E.bytes/1048576).toFixed(1),fotogramas:E.fotogramas,perdidos:E.perdidos,dibujoMedioMs:E.dibujoMedio,dibujoMaxMs:E.dibujoMax,notas:notes.length,metodo:E.metodo,codec:E.codec,...ver}}
+  return {ok:ver.ok&&E.perdidos===0,tiempo:segTxt(E.totalMs),totalMs:E.totalMs,mezclaMs:E.mezclaMs,MB:+(E.bytes/1048576).toFixed(1),fotogramas:E.fotogramas,perdidos:E.perdidos,dibujoMedioMs:E.dibujoMedio,dibujoMaxMs:E.dibujoMax,notas:notes.length,metodo:E.metodo,escritura:E.escritura,codec:E.codec,...ver}}
  finally{notes=bk.notes;st.piano=bk.piano;st.plantillaDev=bk.plant;st.amb=bk.amb;st.vbg=bk.vbg}}
 let KIT_ULTIMO=null,KIT_OCUPADO=false;
 async function kitMicrofono(seg){await ensureAudio();await wakeAudio();micBusy=true;let s=null;
@@ -3922,7 +3970,7 @@ const KIT_MANUAL=[
 function kitTexto(R){const L=['Mont Keys · Pruebas del iPhone · '+new Date().toLocaleString('es')];
  for(const [id,nm] of KIT_MANUAL)for(const suf of ['','_bt']){const r=R['m_'+id+suf];if(r)L.push(`${r.estado==='ok'?'✅':'❌'} [manual] ${nm}${suf?' (con Bluetooth)':''}${r.nota?': '+r.nota:''}`)}
  for(const k of [...Object.keys(KIT_PRUEBAS),'mic','fotos']){for(const suf of ['','_bt']){const r=R[k+suf];if(!r)continue;const n=(KIT_PRUEBAS[k]&&KIT_PRUEBAS[k].nombre)||(k==='mic'?'Micrófono':'Compartir → Fotos');
-  const {estado,...resto}=r;L.push(`${estado==='ok'?'✅':estado==='en curso'?'⚠️ NO TERMINÓ (posible falta de memoria o la app se cerró)':'❌'} ${n}${suf?' (con Bluetooth)':''}: ${JSON.stringify(resto)}`)}}
+  const {estado,...resto}=r;L.push(`${estado==='ok'?'✅':estado==='en curso'?(resto.pasoASegundoPlano?'⚠️ NO TERMINÓ: la app pasó a segundo plano (pantalla bloqueada o cambio de app)':'⚠️ NO TERMINÓ con la app en primer plano (probable falta de memoria)'):'❌'} ${n}${suf?' (con Bluetooth)':''}: ${JSON.stringify(resto)}`)}}
  return L.join('\n')}
 async function kitAbrir(){
  const R=kitLeer();
@@ -3940,9 +3988,14 @@ async function kitAbrir(){
   <textarea id="kitTxt" readonly style="width:100%;height:120px;font:10px var(--mono);margin-top:6px;background:rgba(0,0,0,.3);color:inherit;border-radius:8px">${kitTexto(R).replace(/</g,'&lt;')}</textarea>`);
  const suf=()=>$('#kitBT').checked?'_bt':'',msg=t=>{const m=$('#kitMsg');if(m)m.textContent=t},refrescar=()=>{const R2=kitLeer();const t=$('#kitTxt');if(t)t.value=kitTexto(R2);for(const k of [...Object.keys(KIT_PRUEBAS),'mic','fotos']){const e=$('#kitR_'+k);if(!e)continue;const ic=x=>!x?'·':x.estado==='ok'?'✅':x.estado==='en curso'?'⚠️':'❌';e.textContent=`${ic(R2[k])} sin Bluetooth · ${ic(R2[k+'_bt'])} con Bluetooth`}};
  let wl=null;
- async function correr(k){const R=kitLeer(),clave=k+suf(),P=KIT_PRUEBAS[k];R[clave]={estado:'en curso',inicio:new Date().toISOString()};kitGuardar(R);msg((P?P.nombre:'Micrófono')+'…');
-  const onp=(p,m)=>msg(`${P?P.nombre:''}: ${Math.round(p*100)}%${m?' · '+m:''}`);let r;
+ /* señal de vida: cada 2 s se guarda el progreso. Si la app se cierra en mitad, el resultado dice hasta dónde llegó
+    y si pasó a segundo plano (pantalla bloqueada o cambio de app) o se cerró estando en primer plano (falta de memoria) */
+ async function correr(k){const R=kitLeer(),clave=k+suf(),P=KIT_PRUEBAS[k];R[clave]={estado:'en curso',inicio:new Date().toISOString(),pantallaActiva:!!wl};kitGuardar(R);msg((P?P.nombre:'Micrófono')+'…');
+  let pct=0,segundoPlano=null;const vis=()=>{if(document.hidden&&!segundoPlano)segundoPlano=new Date().toISOString()};document.addEventListener('visibilitychange',vis);
+  const latido=setInterval(()=>{const R2=kitLeer();if(R2[clave]&&R2[clave].estado==='en curso'){R2[clave].ultimoProgreso=pct+'%';R2[clave].ultimaSenal=new Date().toISOString();if(segundoPlano)R2[clave].pasoASegundoPlano=segundoPlano;kitGuardar(R2)}},2000);
+  const onp=(p,m)=>{pct=Math.round(p*100);msg(`${P?P.nombre:''}: ${pct}%${m?' · '+m:''}`)};let r;
   try{r=k==='mic'?await kitMicrofono(5):P.dur?await kitExportar(P.dur,onp):await P.f(onp);r={estado:r.ok?'ok':'fallo',...r}}catch(e){r={estado:'error',error:String((e&&e.message)||e).slice(0,200)}}
+  clearInterval(latido);document.removeEventListener('visibilitychange',vis);if(segundoPlano)r.pasoASegundoPlano=segundoPlano;
   delete r.ok;const R3=kitLeer();R3[clave]={...r,fecha:new Date().toISOString()};kitGuardar(R3);refrescar();return r}
  async function bloquear(fn){if(KIT_OCUPADO)return;KIT_OCUPADO=true;try{if(navigator.wakeLock)wl=await navigator.wakeLock.request('screen').catch(()=>null)}catch(e){}$('#closeSheet').hidden=true;
   try{await fn()}finally{KIT_OCUPADO=false;$('#closeSheet').hidden=false;try{wl&&wl.release()}catch(e){}msg('Terminado.')}}
