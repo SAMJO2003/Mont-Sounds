@@ -1531,14 +1531,37 @@ const PIANOS={
   electric:{name:'Piano eléctrico',desc:'Sonido vintage tipo Rhodes',fm:true,dec:2.6},
   box:{name:'Caja de música',desc:'Agudo y mágico',parts:[1,0,0,.35],oct:12,dec:1.4}
 };
-function impulse(sec){const len=ac.sampleRate*sec|0,b=ac.createBuffer(2,len,ac.sampleRate);for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3.2)}return b}
+/* respuesta de sala DETERMINISTA: la misma sala suena siempre igual (en vivo, en la exportación y entre sesiones) */
+function impulse(sec){const len=ac.sampleRate*sec|0,b=ac.createBuffer(2,len,ac.sampleRate);let x=(Math.round(sec*1000)*2654435761)>>>0||1;const rnd=()=>{x^=x<<13;x>>>=0;x^=x>>>17;x^=x<<5;x>>>=0;return x/4294967296};
+ for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let i=0;i<len;i++)d[i]=(rnd()*2-1)*Math.pow(1-i/len,3.2)}return b}
 const ROOMS={habitacion:['Habitación',.9],sala:['Sala de concierto',2.4],catedral:['Catedral',5]};
+/* ================= GRAFO DE AUDIO (Fase 2 · bloque B) =================
+   Piano:  toneF (brillo) → PA (automatización) → PG (silencio/solo) → paneo → seco → master
+                                                                         └→ envío reverb → sala compartida
+   Pista:  entrada (volumen, silencio/solo) → filtro (brillo) → auto → paneo → seco → master   └→ envío → sala compartida
+   Salas compartidas: una sola reverb por sala (Habitación, Sala, Catedral) para todas las pistas que la usan.
+   REVERB_COMPARTIDA=false reproduce la versión anterior (una reverb por pista) para comparar. */
+let PG=null,PANP=null,REVERB_COMPARTIDA=true;const SALAS={};
+function crearPan(c){const i=c.createGain();i.channelCount=2;i.channelCountMode='explicit';i.channelInterpretation='speakers';const sp=c.createChannelSplitter(2),gl=c.createGain(),gr=c.createGain(),mg=c.createChannelMerger(2);
+ i.connect(sp);sp.connect(gl,0);sp.connect(gr,1);gl.connect(mg,0,0);gr.connect(mg,0,1);
+ /* ley de potencia constante, centro a 0 dB (el centro suena exactamente como antes) */
+ return {in:i,out:mg,p:0,set(p){p=Math.max(-1,Math.min(1,+p||0));this.p=p;const a=(p+1)*Math.PI/4;gl.gain.value=Math.SQRT2*Math.cos(a);gr.gain.value=Math.SQRT2*Math.sin(a)}}}
+function busSala(r){if(!SALAS[r]){const c=ac.createConvolver();c.buffer=roomImpulse(r);c.connect(master);SALAS[r]=c}return SALAS[r]}
+function conectarSala(nodo,r){if(REVERB_COMPARTIDA){nodo.connect(busSala(r));return null}const c=ac.createConvolver();c.buffer=roomImpulse(r);nodo.connect(c);c.connect(master);return c}
+function salaPiano(){if(!ac||!wet)return;try{wet.disconnect()}catch(e){}conectarSala(wet,st.room)}
+function sonando(k){if(st.im&&st.im[k])return false;const S=st.solo||{};for(const x in S)if(S[x])return !!S[k];return true}
+function hayAlgunSolo(){const S=st.solo||{};return Object.keys(S).some(x=>S[x])}
+function aplicarSolo(){if(!ac)return;applyMix();for(const k in CH)instBus(k)}
+function construirGrafo(destino,conMedidor){
+ master=ac.createGain();toneF=ac.createBiquadFilter();toneF.type='lowpass';PA=ac.createGain();PG=ac.createGain();PANP=crearPan(ac);dry=ac.createGain();wet=ac.createGain();conv=null;
+ toneF.connect(PA);PA.connect(PG);PG.connect(PANP.in);PANP.out.connect(dry);PANP.out.connect(wet);dry.connect(master);
+ busG=ac.createGain();limiter=ac.createDynamicsCompressor();limiter.threshold.value=-9;limiter.knee.value=6;limiter.ratio.value=14;limiter.attack.value=.003;limiter.release.value=.22;master.connect(busG);busG.connect(limiter);limiter.connect(destino);
+ if(conMedidor){meterA=ac.createAnalyser();meterA.fftSize=1024;limiter.connect(meterA)}
+ salaPiano();applyMix()}
 async function ensureAudio(){
   if(ac)return;
   ac=new (window.AudioContext||window.webkitAudioContext)();
-  master=ac.createGain();toneF=ac.createBiquadFilter();toneF.type='lowpass';dry=ac.createGain();wet=ac.createGain();conv=ac.createConvolver();
-  toneF.connect(dry);toneF.connect(conv);conv.connect(wet);dry.connect(master);wet.connect(master);busG=ac.createGain();limiter=ac.createDynamicsCompressor();limiter.threshold.value=-9;limiter.knee.value=6;limiter.ratio.value=14;limiter.attack.value=.003;limiter.release.value=.22;master.connect(busG);busG.connect(limiter);limiter.connect(ac.destination);meterA=ac.createAnalyser();meterA.fftSize=1024;limiter.connect(meterA);
-  conv.buffer=impulse(ROOMS[st.room][1]);applyMix();
+  for(const k in SALAS)delete SALAS[k];construirGrafo(ac.destination,true);
   try{const r=await fetch(ORIG_AUDIO);origBuf=await ac.decodeAudioData(await r.arrayBuffer())}catch(e){origBuf=null}
 }
 
@@ -1548,7 +1571,7 @@ function watchCtx(){if(!ac)return;ac.onstatechange=()=>{if(IS_IOS&&ac&&ac.state!
 async function rebuildAudio(){
   try{stopNodes()}catch(e){}
   const old=ac;ac=null;needRebuild=false;
-  try{for(const k in instGains)delete instGains[k];for(const k in ksCache)delete ksCache[k];noiseBuf=null;for(const k in ROOMBUF)delete ROOMBUF[k];for(const k in CH)delete CH[k]}catch(e){}
+  try{for(const k in instGains)delete instGains[k];for(const k in ksCache)delete ksCache[k];noiseBuf=null;for(const k in ROOMBUF)delete ROOMBUF[k];for(const k in CH)delete CH[k];for(const k in SALAS)delete SALAS[k]}catch(e){}
   const keepOrig=origBuf;
   try{if(old)old.close()}catch(e){}
   try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
@@ -1565,7 +1588,7 @@ async function wakeAudio(){
 }
 if(navigator.mediaDevices&&navigator.mediaDevices.addEventListener)navigator.mediaDevices.addEventListener('devicechange',()=>{if(IS_IOS&&ac&&!micBusy)needRebuild=true});
 function activeTracks(){const set=new Set();for(const n of notes){const k=n.inst||'piano';if(!(st.im&&st.im[k]))set.add(k)}return Math.max(1,set.size)}
-function applyMix(){if(!ac)return;master.gain.value=1.1;if(busG)busG.gain.value=1/Math.sqrt(activeTracks());if(!(typeof fxBusy==='function'&&fxBusy('piano','rev'))){wet.gain.value=st.reverb*1.4*st.vol;dry.gain.value=(1-st.reverb*.35)*st.vol}if(!(typeof fxBusy==='function'&&fxBusy('piano','bri')))toneF.frequency.value=900*Math.pow(18,st.bright)}
+function applyMix(){if(!ac)return;master.gain.value=1.1;if(PG)PG.gain.value=sonando('piano')?1:0;if(PANP)PANP.set(st.pan||0);if(busG)busG.gain.value=1/Math.sqrt(activeTracks());if(!(typeof fxBusy==='function'&&fxBusy('piano','rev'))){wet.gain.value=st.reverb*1.4*st.vol;dry.gain.value=(1-st.reverb*.35)*st.vol}if(!(typeof fxBusy==='function'&&fxBusy('piano','bri')))toneF.frequency.value=900*Math.pow(18,st.bright)}
 function voice(n,when,o){
   const P=PIANOS[(o&&o.piano)||st.piano],PED=(o&&o.pedal!=null)?o.pedal:st.pedal,f0=440*Math.pow(2,(n.p+(P.oct||0)-69)/12),amp=Math.pow(n.v/127,1.6)*.16;
   const dec=P.dec*Math.pow(2,-(n.p-60)/24), rel=(.12+PED*3.2)*(n._rel||1), end=when+(n.e-n.s), stop=end+rel+.05;
@@ -1688,7 +1711,7 @@ function syncPedal(){const off=st.piano==='orig';$('#s-pedal').classList.toggle(
 buildPianos();syncPedal();
 [['pedal',v=>st.pedal=v],['reverb',v=>{st.reverb=v;applyMix()}],['bright',v=>{st.bright=v;applyMix()}],['vol',v=>{st.vol=v;applyMix()}]].forEach(([id,f])=>{
   const el=$('#'+id);el.oninput=()=>{$('#o-'+id).textContent=el.value;f(el.value/100)};el.onchange=()=>{if(id==='pedal')restartIfPlaying()}});
-chips($('#rooms'),Object.entries(ROOMS).map(([k,v])=>[k,v[0]]),null,k=>{st.room=k;$$('#rooms .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));if(ac)conv.buffer=impulse(ROOMS[k][1])});
+chips($('#rooms'),Object.entries(ROOMS).map(([k,v])=>[k,v[0]]),null,k=>{st.room=k;$$('#rooms .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));if(ac)salaPiano()});
 $$('#rooms .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===st.room));
 
 /* ---------- note editor ---------- */
@@ -2979,12 +3002,12 @@ function clipBar(){const b=$('#clipBox');if(!b)return;b.hidden=!CLIP;if(CLIP)$('
 /* ================= PROYECTOS: guardar, autoguardado, copia, copia de seguridad, importar ================= */
 let dirty=false,saving=false,saveTimer=null,lastSig='',autosave=true;
 function noteSig(){let h=notes.length;for(const n of notes)h=(h*31+Math.round(n.s*100)*7+Math.round(n.e*100)*3+n.p+(n.color?n.color.length:0)+(n.marks?17:0))%1e9;return h+'|'+(st.gridFixed?st.gridFixed.bpm+':'+st.gridFixed.t0.toFixed(3):'')+'|'+st.meter}
-function getSettings(){return {automFX:st.automFX||{},extraTracks:st.extraTracks||[],ts:st.ts,iv:st.iv,hide:st.hide,im:st.im,tpl:st.tpl,R:st.R,L:st.L,bg:st.bg==='foto'?'negro':st.bg,fx:[...st.fx],names:st.names,gridLines:st.gridLines,piano:st.piano,pedal:st.pedal,reverb:st.reverb,bright:st.bright,vol:st.vol,room:st.room,meter:st.meter,sub:st.sub,look:LOOK}}
+function getSettings(){return {automFX:st.automFX||{},extraTracks:st.extraTracks||[],ts:st.ts,iv:st.iv,hide:st.hide,im:st.im,tpl:st.tpl,R:st.R,L:st.L,bg:st.bg==='foto'?'negro':st.bg,fx:[...st.fx],names:st.names,gridLines:st.gridLines,piano:st.piano,pedal:st.pedal,reverb:st.reverb,bright:st.bright,vol:st.vol,room:st.room,pan:st.pan||0,solo:st.solo||{},meter:st.meter,sub:st.sub,look:LOOK}}
 function defaultSettings(){return {tpl:'mont',R:TPL.mont.R,L:TPL.mont.L,bg:'negro',fx:['brillo'],names:false,gridLines:true,piano:origBuf?'orig':'cola',pedal:.45,reverb:.3,bright:.55,vol:.8,room:'sala',hide:{},im:{},look:3.4}}
 function applySettings(a){if(!a)return;
-  ['tpl','R','L','bg','names','gridLines','piano','pedal','reverb','bright','vol','room','meter','sub'].forEach(k=>{if(a[k]!==undefined&&a[k]!==null)st[k]=a[k]});if(Array.isArray(a.fx))st.fx=new Set(a.fx);st.automFX=a.automFX||{};st.extraTracks=a.extraTracks||[];st.hide=a.hide||{};st.im=a.im||{};st.ts=a.ts||{};st.iv=a.iv||{};if(typeof INST!=='undefined'&&ac)Object.keys(instGains).forEach(k=>instBus(k));if(typeof trackBar==='function')trackBar();if(a.look)LOOK=a.look;if(typeof syncSpd==='function')syncSpd();
+  st.pan=a.pan||0;st.solo=a.solo||{};['tpl','R','L','bg','names','gridLines','piano','pedal','reverb','bright','vol','room','meter','sub'].forEach(k=>{if(a[k]!==undefined&&a[k]!==null)st[k]=a[k]});if(Array.isArray(a.fx))st.fx=new Set(a.fx);st.automFX=a.automFX||{};st.extraTracks=a.extraTracks||[];st.hide=a.hide||{};st.im=a.im||{};st.ts=a.ts||{};st.iv=a.iv||{};if(typeof INST!=='undefined'&&ac)Object.keys(instGains).forEach(k=>instBus(k));if(typeof trackBar==='function')trackBar();if(a.look)LOOK=a.look;if(typeof syncSpd==='function')syncSpd();
   [['pedal',st.pedal],['reverb',st.reverb],['bright',st.bright],['vol',st.vol]].forEach(([id,v])=>{const el=$('#'+id);if(el){el.value=Math.round(v*100);$('#o-'+id).textContent=el.value}});
-  $$('#rooms .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===st.room));if(ac&&conv)conv.buffer=impulse(ROOMS[st.room][1]);
+  $$('#rooms .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===st.room));if(ac)salaPiano();
   const gt=$('#gridT');if(gt)gt.checked=st.gridLines!==false;buildPianos();syncPedal();applyMix();syncVisual();stats();
 }
 function setSaveState(t,ok){const el=$('#saveState');if(!el)return;el.textContent=t;el.style.color=ok?'var(--accent)':'var(--muted)'}
@@ -3096,7 +3119,7 @@ let PISTAS={};const _defPista={};
 const ROMANOS=['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII','XIII','XIV','XV','XVI'];
 function esPianoInst(id){return !!(PIANOS[id]&&id!=='orig')}
 function instDe(k){if(!k||k==='piano')return null;const f=PISTAS[k];return f&&f.inst?f.inst:k}
-function nombreInst(id){const R=typeof MK!=='undefined'&&MK.INSTRUMENTOS&&MK.INSTRUMENTOS[id];return esPianoInst(id)?((R&&R.nombre)||PIANOS[id].name):(INST_DEF[id]?INST_DEF[id].name:id)}
+function nombreInst(id){const R=typeof MK!=='undefined'&&MK.INSTRUMENTOS&&MK.INSTRUMENTOS[id];return esPianoInst(id)?((R&&R.nombre)||PIANOS[id].name):((R&&R.nombre)||(INST_DEF[id]?INST_DEF[id].name:id))}
 function colorInst(id){return (INST_DEF[id]&&INST_DEF[id].color)||(typeof MK!=='undefined'&&MK.INSTRUMENTOS&&MK.INSTRUMENTOS[id]&&MK.INSTRUMENTOS[id].color)||'#dfe8f5'}
 function pistasUsadas(){return [...new Set([...notes.map(n=>n.inst||'piano'),...(st.extraTracks||[])])]}
 function ordenPista(k){const f=PISTAS[k];return f&&f.orden!=null?f.orden:0}
@@ -3292,7 +3315,7 @@ function pDef(k,p){if(p==='vol')return 1;const isP=k==='piano'||k==='_all'||!(ty
 function paramOK(k,p){if(p==='vol')return true;if(k==='_all')return false;if(p==='vib')return !!(typeof INST!=='undefined'&&INST[k]&&INST[k].vib);return true}
 /* un control de volumen propio para cada pista */
 let PA=null;
-function pianoAuto(){if(!PA){PA=ac.createGain();try{dry.disconnect(master)}catch(e){}try{wet.disconnect(master)}catch(e){}dry.connect(PA);wet.connect(PA);PA.connect(master)}return PA}
+function pianoAuto(){return PA}
 function autoNode(k){if(!ac||!master)return null;if(k==='_all')return master;if(k==='piano')return pianoAuto();if(typeof INST!=='undefined'&&INST[k]){instBus(k);return CH[k]&&CH[k].auto}return null}
 function autoBase(k){return k==='_all'?baseGain():1}
 function autoKeysAll(){return ['_all','piano',...new Set([...Object.keys(INST_DEF),...Object.keys(PISTAS).filter(k=>k!=='piano'),...pistasUsadas().filter(k=>k!=='piano')])]}
@@ -3409,14 +3432,15 @@ trackBar();
 
 /* ================= SONIDO POR PISTA ================= */
 st.ts=st.ts||{};
-const TS_DEF={vol:.8,reverb:.35,bright:.6,room:'sala',artic:.5,vib:1};
+const TS_DEF={vol:.8,reverb:.35,bright:.6,room:'sala',artic:.5,vib:1,pan:0};
 function trackSet(k){st.ts[k]={...TS_DEF,...(st.ts[k]||{})};return st.ts[k]}
 function artMul(k){const a=trackSet(k).artic;return a<.5?(.3+1.4*a):(1+(a-.5)*.6)}
 function relMul(k){const a=trackSet(k).artic;return a<.5?(.5+a):(1+(a-.5)*2)}
 const ROOMBUF={};function roomImpulse(r){if(!ROOMBUF[r])ROOMBUF[r]=impulse(ROOMS[r][1]);return ROOMBUF[r]}
 const CH={};
-instBus=function(k){if(!CH[k]){const c={in:ac.createGain(),lp:ac.createBiquadFilter(),dry:ac.createGain(),conv:ac.createConvolver(),wet:ac.createGain(),room:null};c.lp.type='lowpass';c.in.connect(c.lp);c.lp.connect(c.dry);c.lp.connect(c.conv);c.conv.connect(c.wet);c.auto=ac.createGain();c.dry.connect(c.auto);c.wet.connect(c.auto);c.auto.connect(master);CH[k]=c;instGains[k]=c.in}
-  const c=CH[k],t=trackSet(k),v=st.iv[k]??t.vol;c.in.gain.value=st.im[k]?0:v*1.25;if(!fxBusy(k,'bri'))c.lp.frequency.value=900*Math.pow(18,t.bright);if(!fxBusy(k,'rev')){c.dry.gain.value=1-t.reverb*.35;c.wet.gain.value=t.reverb*1.4}if(c.room!==t.room){c.conv.buffer=roomImpulse(t.room);c.room=t.room}return c.in};
+instBus=function(k){if(!CH[k]){const c={in:ac.createGain(),lp:ac.createBiquadFilter(),auto:ac.createGain(),pan:crearPan(ac),dry:ac.createGain(),wet:ac.createGain(),room:null};c.lp.type='lowpass';
+  c.in.connect(c.lp);c.lp.connect(c.auto);c.auto.connect(c.pan.in);c.pan.out.connect(c.dry);c.pan.out.connect(c.wet);c.dry.connect(master);CH[k]=c;instGains[k]=c.in}
+ const c=CH[k],t=trackSet(k),v=st.iv[k]??t.vol;c.in.gain.value=sonando(k)?v*1.25:0;c.pan.set(t.pan||0);if(!fxBusy(k,'bri'))c.lp.frequency.value=900*Math.pow(18,t.bright);if(!fxBusy(k,'rev')){c.dry.gain.value=1-t.reverb*.35;c.wet.gain.value=t.reverb*1.4}if(c.room!==t.room){try{c.wet.disconnect()}catch(e){}c.conv=conectarSala(c.wet,t.room);c.room=t.room}return c.in};
 function sndTarget(){return st.focus&&st.focus!=='piano'&&INST[st.focus]?st.focus:null}
 function articLabel(a){return a<.2?'Staccato':a<.42?'Corto':a<.58?'Normal':a<.8?'Ligado':'Legato'}
 function syncSoundPanel(){const k=sndTarget(),isP=!k;
@@ -3431,7 +3455,7 @@ function syncSoundPanel(){const k=sndTarget(),isP=!k;
   if(k){if(key==='vol'){st.iv[k]=v}trackSet(k)[key]=v;if(ac)instBus(k);if(typeof mixUI==='function'&&key==='vol')mixUI()}else{st[key]=v;applyMix()}}});
 $('#artic').oninput=()=>{const k=sndTarget();if(!k)return;trackSet(k).artic=$('#artic').value/100;$('#o-artic').textContent=articLabel(trackSet(k).artic)};$('#artic').onchange=()=>restartIfPlaying();
 $('#vibr').oninput=()=>{const k=sndTarget();if(!k)return;trackSet(k).vib=$('#vibr').value/100;$('#o-vibr').textContent=$('#vibr').value};$('#vibr').onchange=()=>restartIfPlaying();
-$$('#rooms .chip').forEach(b=>b.onclick=()=>{const k=sndTarget(),r=b.dataset.k;if(k){trackSet(k).room=r;if(ac)instBus(k)}else{st.room=r;if(ac)conv.buffer=impulse(ROOMS[r][1])}$$('#rooms .chip').forEach(x=>x.setAttribute('aria-pressed',x.dataset.k===r));if(CURRENT&&CURRENT.id&&typeof saveProject==='function'){clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveProject(true),2000)}});
+$$('#rooms .chip').forEach(b=>b.onclick=()=>{const k=sndTarget(),r=b.dataset.k;if(k){trackSet(k).room=r;if(ac)instBus(k)}else{st.room=r;if(ac)salaPiano()}$$('#rooms .chip').forEach(x=>x.setAttribute('aria-pressed',x.dataset.k===r));if(CURRENT&&CURRENT.id&&typeof saveProject==='function'){clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveProject(true),2000)}});
 ['#reverb','#bright','#vol','#artic','#vibr','#pedal'].forEach(q=>$(q).addEventListener('change',()=>{if(CURRENT&&CURRENT.id&&typeof saveProject==='function'){clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveProject(true),2000)}}));
 const _tbS=trackBar;trackBar=function(){_tbS();if(document.getElementById('sndCtx'))syncSoundPanel();if(typeof autoSync==='function'&&document.getElementById('autoHint')&&!st.autoArm)autoSync()};
 document.querySelector('[data-tab="sound"]').addEventListener('click',()=>syncSoundPanel());
@@ -3569,15 +3593,13 @@ async function mezclaOffline(sr,o){
  /* samples que se usarán: se cargan antes (si no, sonaría el respaldo sintético) */
  const usados=new Set(notes.map(n=>n.inst||'piano'));
  for(const k of usados){const P=INST[k];if(P&&P.kind==='samples'&&MK.Sampler&&MK.Sampler.estado(P.manifiesto)!=='listo'){try{await MK.Sampler.precargar(oc,P.manifiesto)}catch(e){}}}
- const G0={ac,master,toneF,dry,wet,conv,busG,limiter,live,noiseBuf,PA,t:st.t,arm:st.autoArm};
+ const G0={ac,master,toneF,dry,wet,conv,busG,limiter,live,noiseBuf,PA,PG,PANP,t:st.t,arm:st.autoArm};
  const guardar=o=>{const c={...o};for(const k in o)delete o[k];return c},reponer=(o,c)=>{for(const k in o)delete o[k];Object.assign(o,c)};
- const C0=[[CH,guardar(CH)],[CHV,guardar(CHV)],[instGains,guardar(instGains)],[ksCache,guardar(ksCache)],[ROOMBUF,guardar(ROOMBUF)]];
+ const C0=[[CH,guardar(CH)],[CHV,guardar(CHV)],[instGains,guardar(instGains)],[ksCache,guardar(ksCache)],[ROOMBUF,guardar(ROOMBUF)],[SALAS,guardar(SALAS)]];
  EXPORTANDO=true;st.autoArm=false;st.t=0;let errores=0;const t0=performance.now();
  try{
   ac=oc;live=[];noiseBuf=null;PA=null;
-  master=ac.createGain();toneF=ac.createBiquadFilter();toneF.type='lowpass';dry=ac.createGain();wet=ac.createGain();conv=ac.createConvolver();
-  toneF.connect(dry);toneF.connect(conv);conv.connect(wet);dry.connect(master);wet.connect(master);busG=ac.createGain();limiter=ac.createDynamicsCompressor();limiter.threshold.value=-9;limiter.knee.value=6;limiter.ratio.value=14;limiter.attack.value=.003;limiter.release.value=.22;master.connect(busG);busG.connect(limiter);limiter.connect(ac.destination);
-  conv.buffer=impulse(ROOMS[st.room][1]);applyMix();
+  construirGrafo(ac.destination,false);
   if(st.piano==='orig'&&origBuf&&!(st.im&&st.im.piano)){const s=ac.createBufferSource();s.buffer=origBuf;s.connect(toneF);s.start(0)}
   const lista=playList(),evs=(MK.expandir?MK.expandir(lista,st.ta||{},st.piano==='orig'?'cola':st.piano,instDe):lista).slice().sort((a,b)=>a.s-b.s);
   const tocar=n=>{try{if(n.inst&&n.inst!=='piano')instVoice(n,Math.max(0,n.s));else if(st.piano!=='orig'&&!(st.im&&st.im.piano))voice(n,Math.max(0,n.s))}catch(e){errores++}};
@@ -3595,7 +3617,7 @@ async function mezclaOffline(sr,o){
   onp(1);
   return {canales:[L.subarray(0,n),R.subarray(0,n)],sr,dur:n/sr,retardo:ret,ms:Math.round(performance.now()-t0),errores,pico:+pico.toFixed(3),eventos:evs.length};
  }finally{
-  ({ac,master,toneF,dry,wet,conv,busG,limiter,live,noiseBuf,PA}=G0);st.t=G0.t;st.autoArm=G0.arm;C0.forEach(([o,c])=>reponer(o,c));EXPORTANDO=false;
+  ({ac,master,toneF,dry,wet,conv,busG,limiter,live,noiseBuf,PA,PG,PANP}=G0);st.t=G0.t;st.autoArm=G0.arm;C0.forEach(([o,c])=>reponer(o,c));EXPORTANDO=false;
  }
 }
 
@@ -3920,13 +3942,14 @@ function menuPista(k){
  const opciones=pno?Object.keys(PIANOS).filter(x=>k==='piano'||x!=='orig').map(x=>[x,PIANOS[x].name]):instOpciones();
  sheet(`<h3>Pista: ${nombrePista(k).replace(/</g,'&lt;')}</h3>
   <label class="label" for="mpNom">Nombre</label><input class="inp" id="mpNom" value="${(PISTAS[k]&&PISTAS[k].nombre||'').replace(/"/g,'&quot;')}" placeholder="${nombrePista(k).replace(/"/g,'&quot;')} (automático)">
-  <p class="label" style="margin-top:10px">Instrumento <small style="opacity:.7">(las notas, la mezcla y las automatizaciones se quedan en la pista)</small></p><div class="chips" id="mpInst">${opciones.map(([id,nm])=>`<button class="chip" type="button" data-k="${id}" aria-pressed="${id===actual}">${nm}</button>`).join('')}</div>
+  <p class="label" style="margin-top:10px">Instrumento: <b style="text-transform:none">${actual==='orig'?'Tu grabación':nombreInst(actual)}</b></p><button class="ghost" type="button" id="mpLib" style="text-align:center">Cambiar instrumento…</button>
   ${k==='piano'?'':`<label class="label" style="display:flex;align-items:center;gap:8px;margin-top:10px">Color <input type="color" id="mpCol" value="${(INST[k]&&INST[k].color)||'#dfe8f5'}"></label>`}
   <div class="row-btns" style="margin-top:10px"><button class="ghost" type="button" id="mpDup" style="text-align:center">Duplicar pista</button><button class="ghost" type="button" id="mpDel" style="text-align:center;color:var(--danger)">Eliminar pista</button></div>
   <p class="label" style="margin-top:12px">Añadir otra pista de piano <small style="opacity:.7">(con sus propios ajustes)</small></p><div class="chips" id="mpPno">${['cola','vertical','felt'].map(x=>`<button class="chip" type="button" data-k="${x}">${PIANOS[x].name}</button>`).join('')}</div>
   <p style="font-size:12px;opacity:.7;margin:8px 0 0">${pistasUsadas().length} de ${MAX_PISTAS} pistas.</p>`);
  const listo=()=>{trackBar();stats();if(typeof mixUI==='function')mixUI();restartIfPlaying();markDirtyAuto()};
  $('#mpNom').onchange=e=>{renombrarPista(k,e.target.value);listo()};
+ $('#mpLib').onclick=()=>bibliotecaInstrumentos({pista:k});
  $$('#mpInst .chip').forEach(b=>b.onclick=()=>{if(cambiarInstrumento(k,b.dataset.k)!==false){$$('#mpInst .chip').forEach(x=>x.setAttribute('aria-pressed',x===b));if(k==='piano'&&typeof buildPianos==='function')buildPianos();listo();toast(`${nombrePista(k)}: ahora suena con ${k==='piano'?PIANOS[b.dataset.k].name:nombreInst(b.dataset.k)}.`)}});
  const col=$('#mpCol');if(col)col.oninput=()=>{colorPista(k,col.value);listo()};
  $('#mpDup').onclick=()=>{const nk=duplicarPista(k);if(nk){st.focus=nk;closeSheet();listo();toast(`Pista duplicada: ${nombrePista(nk)}.`)}};
@@ -3934,6 +3957,80 @@ function menuPista(k){
  $$('#mpPno .chip').forEach(b=>b.onclick=()=>{const nk=crearPista(b.dataset.k);if(nk){closeSheet();createEmptyTrack(nk,true)}});
 }
 {const _tbP=trackBar;trackBar=function(){_tbP();const el=$('#trackBar');if(!el||!st.focus)return;const b=document.createElement('button');b.className='chip';b.type='button';b.id='trMenu';b.textContent='⋯ Pista';b.setAttribute('aria-label','Opciones de la pista '+nombrePista(st.focus));b.onclick=()=>menuPista(st.focus);const nw=$('#trNew');el.insertBefore(b,nw||null)}}
+
+/* ================= BLOQUE C: MEZCLADOR (pensado para el móvil) =================
+   Una tira por pista con lo principal: volumen, panorama, solo y silencio. Lo avanzado (reverb, sala, brillo, vibrato,
+   duración, pedal) queda en «Más ajustes» (el panel de la pista) y las automatizaciones en «Automatizar». */
+(function(){const css=document.createElement('style');css.textContent=`
+#mixBox{order:-1}
+.mxs{border:1px solid var(--line);border-left:4px solid var(--c);border-radius:12px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;background:rgba(255,255,255,.02)}
+.mxs.mute{opacity:.55}.mxs-top{display:flex;align-items:center;gap:6px}
+.mxs-nom{flex:1;min-width:0;text-align:left;background:none;border:0;color:var(--fg);font:600 14px var(--body);padding:2px 0;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mxs-nom small{display:block;font:500 11px var(--body);color:var(--muted)}
+.mxs-b{flex:none;width:36px;height:32px;border-radius:9px;border:1px solid var(--line);background:transparent;color:var(--fg);font:700 12px var(--mono);cursor:pointer}
+.mxs-b[aria-pressed="true"][data-solo]{background:#ffd56e;color:#0a0c11;border-color:#ffd56e}.mxs-b[aria-pressed="true"][data-mut]{background:var(--danger);color:#fff;border-color:var(--danger)}
+.mxs-row{display:grid;grid-template-columns:34px 1fr 40px;align-items:center;gap:8px;font:500 11px var(--body);color:var(--muted)}
+.mxs-row input{width:100%;accent-color:var(--c)}.mxs-row output{font:600 11px var(--mono);color:var(--fg);text-align:right}
+.mxs-links{display:flex;gap:6px}.mxs-links button{flex:1;font:600 11px var(--body);color:var(--fg);background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:8px;padding:6px 4px;cursor:pointer}
+.lib-fam{margin:12px 0 6px;font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.lib-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.lib-card{position:relative;border:1px solid var(--line);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:5px;background:rgba(255,255,255,.02);cursor:pointer;text-align:left;color:var(--fg);font:inherit}
+.lib-card[aria-pressed="true"]{outline:2px solid var(--c);outline-offset:-1px}.lib-card[disabled]{opacity:.4;cursor:not-allowed}
+.lib-img{height:64px;border-radius:9px;display:flex;align-items:center;justify-content:center;font:700 22px var(--display);color:rgba(255,255,255,.85);background:linear-gradient(135deg,var(--c),rgba(10,12,17,.9));overflow:hidden}
+.lib-img img{width:100%;height:100%;object-fit:cover}
+.lib-n{font:600 13px var(--body)}.lib-m{font:500 10.5px var(--body);color:var(--muted);line-height:1.35}
+.lib-t{display:inline-block;font:700 9px var(--mono);padding:2px 5px;border-radius:5px;margin-right:3px}
+.lib-t.sin{background:rgba(255,154,82,.18);color:#ffb37e}.lib-t.smp{background:rgba(95,208,164,.18);color:#7fe0bb}.lib-t.adi{background:rgba(255,255,255,.08);color:var(--muted)}
+.lib-play{position:absolute;right:12px;top:12px;width:30px;height:30px;border-radius:50%;background:rgba(10,12,17,.7);color:#fff;font-size:11px;cursor:pointer;display:flex;align-items:center;justify-content:center;padding-left:2px;box-sizing:border-box}`;document.head.appendChild(css)})();
+function panTxt(p){p=Math.round((p||0)*100);return p===0?'C':(p<0?'I '+(-p):'D '+p)}
+function infoInst(id){return typeof MK!=='undefined'&&MK.INSTRUMENTOS?MK.INSTRUMENTOS[id]:null}
+function motorTxt(id){const I=infoInst(id);if(id==='orig')return 'Tu grabación';return I&&I.motor==='samples'?'Samples':'Sintetizado (temporal)'}
+mixUI=function(){const el=$('#mixList');if(!el)return;const box=$('#mixBox');if(box){const lb=box.querySelector('.label');if(lb)lb.textContent='Mezclador';const h=box.querySelector('.hint');if(h)h.innerHTML='Toca el nombre de una pista para cambiar su instrumento. <b>S</b> = solo (puedes activar varias) · <b>M</b> = silencio.'}
+ const usadas=pistasUsadas(),primero=i=>usadas.findIndex(x=>x!=='piano'&&instDe(x)===i),ks=usadas.slice().sort((a,b)=>(a==='piano'?-1:b==='piano'?1:(primero(instDe(a))-primero(instDe(b)))||(ordenPista(a)-ordenPista(b))));   // piano primero; pistas del mismo instrumento juntas
+ el.innerHTML=ks.map(k=>{const isP=k==='piano',inst=isP?st.piano:instDe(k),col=isP?'var(--silver)':((INST[k]&&INST[k].color)||'#dfe8f5'),vol=isP?st.vol:(st.iv[k]??trackSet(k).vol),pan=isP?(st.pan||0):(trackSet(k).pan||0),S=!!(st.solo&&st.solo[k]),Mu=!!(st.im&&st.im[k]);
+  const nInst=isP?(inst==='orig'?'Grabación original':nombreInst(inst)):nombreInst(inst);
+  return `<div class="mxs${sonando(k)?'':' mute'}" style="--c:${col}"><div class="mxs-top"><button class="mxs-nom" type="button" data-lib="${k}" aria-label="Cambiar el instrumento de ${nombrePista(k)}">${nombrePista(k)}<small>${nInst} · ${motorTxt(inst)}</small></button><button class="mxs-b" type="button" data-solo="${k}" aria-pressed="${S}" aria-label="Solo ${nombrePista(k)}">S</button><button class="mxs-b" type="button" data-mut="${k}" aria-pressed="${Mu}" aria-label="Silenciar ${nombrePista(k)}">M</button></div>
+   <div class="mxs-row"><span>Vol</span><input type="range" min="0" max="100" value="${Math.round(vol*100)}" data-vol="${k}" aria-label="Volumen ${nombrePista(k)}"><output>${Math.round(vol*100)}</output></div>
+   <div class="mxs-row"><span>Pan</span><input type="range" min="-100" max="100" step="5" value="${Math.round(pan*100)}" data-pan="${k}" aria-label="Panorama ${nombrePista(k)}"><output>${panTxt(pan)}</output></div>
+   <div class="mxs-links"><button type="button" data-mas="${k}">Más ajustes</button><button type="button" data-aut="${k}">Automatizar</button></div></div>`}).join('')+
+  `<button class="ghost" type="button" id="mxAdd" style="text-align:center">+ Añadir pista</button>`;
+ const guarda=()=>{if(CURRENT&&CURRENT.id&&typeof saveProject==='function'){clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveProject(true),2000)}};
+ el.querySelectorAll('[data-vol]').forEach(r=>r.oninput=()=>{const k=r.dataset.vol,v=r.value/100;r.nextElementSibling.textContent=r.value;if(k==='piano'){st.vol=v;applyMix()}else{st.iv[k]=v;trackSet(k).vol=v;if(ac)instBus(k)}if(st.focus===k||(k==='piano'&&!sndTarget()))syncSoundPanel();guarda()});
+ el.querySelectorAll('[data-pan]').forEach(r=>r.oninput=()=>{const k=r.dataset.pan;let v=r.value/100;if(Math.abs(v)<.06){v=0;r.value=0}r.nextElementSibling.textContent=panTxt(v);if(k==='piano'){st.pan=v;applyMix()}else{trackSet(k).pan=v;if(ac)instBus(k)}guarda()});
+ el.querySelectorAll('[data-solo]').forEach(b=>b.onclick=()=>{const k=b.dataset.solo;st.solo=st.solo||{};if(st.solo[k])delete st.solo[k];else st.solo[k]=true;aplicarSolo();mixUI();guarda();toast(hayAlgunSolo()?'Solo: '+pistasUsadas().filter(x=>st.solo[x]).map(nombrePista).join(', '):'Solo desactivado: suenan todas las pistas.')});
+ el.querySelectorAll('[data-mut]').forEach(b=>b.onclick=()=>{const k=b.dataset.mut;st.im[k]=!st.im[k];aplicarSolo();trackBar();mixUI();if(k==='piano')restartIfPlaying();guarda()});
+ el.querySelectorAll('[data-lib]').forEach(b=>b.onclick=()=>bibliotecaInstrumentos({pista:b.dataset.lib}));
+ el.querySelectorAll('[data-mas]').forEach(b=>b.onclick=()=>{st.focus=b.dataset.mas==='piano'?null:b.dataset.mas;trackBar();syncSoundPanel();const c=$('#sndCtx');if(c)c.scrollIntoView({behavior:'smooth',block:'start'})});
+ el.querySelectorAll('[data-aut]').forEach(b=>b.onclick=()=>{const k=b.dataset.aut;st.focus=k==='piano'?'piano':k;st.autoParam='vol';trackBar();const t=$('#autoShowT');if(t){t.checked=true;t.onchange({target:t})}$('.stagewrap').scrollIntoView({behavior:'smooth',block:'start'});toast(`Automatizar ${nombrePista(k)}: mueve el deslizador del escenario y toca REC mientras suena. Arriba puedes elegir volumen, reverb, brillo o vibrato.`)});
+ const add=$('#mxAdd');if(add)add.onclick=()=>bibliotecaInstrumentos({nueva:true});
+};
+{const box=$('#mixBox'),ps=$('#p-sound');if(box&&ps)ps.insertBefore(box,ps.firstChild)}
+mixUI();
+
+/* ================= BLOQUE D: BIBLIOTECA INSTRUMENTAL POR FAMILIAS =================
+   Visual y táctil. Cada tarjeta deja sitio para una ilustración futura (ILUSTRACIONES[id] = 'ruta/imagen.webp');
+   mientras tanto se muestra una tarjeta con el color del instrumento. Distingue sonidos temporales y samples reales. */
+const ILUSTRACIONES={};
+const FAMILIAS=[['Pianos',['cola','vertical','felt','electric','box']],['Cuerdas',['violin','viola','cello','strings']],['Maderas',['flute','clarinet','piccolo','oboe']],['Metales',['horn']],['Arpa y percusión afinada',['harp','crystal','celesta']]];
+function notaTxt(p){return NAMES[((p%12)+12)%12]+(Math.floor(p/12)-1)}
+function tarjetaInst(id,o){const I=infoInst(id)||{},nm=id==='orig'?'Tu grabación':nombreInst(id),col=id==='orig'?'#c9d2e0':colorInst(id),ini=nm.split(/\s+/).filter(w=>w.length>2).map(w=>w[0].toUpperCase()).join('').slice(0,2);
+ const arts=I.art?Object.entries(I.art).filter(([a])=>a!=='normal'&&a!=='sustain').map(([a,v])=>{const A=MK.ARTICULACIONES&&MK.ARTICULACIONES[a];return (A?A.nombre:a)+(v.fuente==='simulada'?'*':'')}):[];
+ const img=ILUSTRACIONES[id]?`<img src="${ILUSTRACIONES[id]}" alt="">`:`<span aria-hidden="true">${ini}</span>`;
+ return `<button class="lib-card" type="button" data-inst="${id}" style="--c:${col}" aria-pressed="${!!o.actual}" ${o.desact?'disabled':''} aria-label="${nm}"><div class="lib-img">${img}</div>
+  <span class="lib-n">${nm}</span><span>${id==='orig'?'<i class="lib-t smp">Grabación</i>':(I.motor==='samples'?'<i class="lib-t smp">Samples</i>':'<i class="lib-t sin">Temporal</i>')}${I.categoria==='adicional'?'<i class="lib-t adi">Adicional</i>':''}</span>
+  <span class="lib-m">${I.rango?notaTxt(I.rango[0])+' – '+notaTxt(I.rango[1]):''}${arts.length?'<br>'+arts.join(' · '):''}</span>${id==='orig'?'':`<span class="lib-play" role="button" tabindex="0" data-oir="${id}" aria-label="Escuchar ${nm}">▶</span>`}</button>`}
+function oirInst(id){if(esPianoInst(id)){const keep=st.piano;st.piano=id;previewInst('piano');st.piano=keep}else previewInst(id)}
+/* o: {pista: clave} para cambiar el instrumento de una pista · {nueva: true} para crear una pista */
+function bibliotecaInstrumentos(o){o=o||{};const k=o.pista,isP=k==='piano',pianoTrack=k&&(isP||esPianoInst(instDe(k))),actual=k?(isP?st.piano:instDe(k)):null;
+ sheet(`<h3>${k?'Instrumento de '+nombrePista(k).replace(/</g,'&lt;'):'Nueva pista'}</h3>
+  <p style="font-size:12px;margin:0 0 4px;color:var(--muted)"><i class="lib-t sin">Temporal</i> sonido sintetizado provisional · <i class="lib-t smp">Samples</i> grabación real · * articulación simulada.${k?' Las notas, la mezcla y las automatizaciones se quedan en la pista.':''}</p>
+  ${FAMILIAS.filter(([f])=>!k||(f==='Pianos')===!!pianoTrack).map(([f,ids])=>{const lista=ids.filter(id=>infoInst(id)).concat(f==='Pianos'&&isP&&origBuf?['orig']:[]);if(!lista.length)return '';
+   const esFamPiano=f==='Pianos';return `<p class="lib-fam">${f}${k&&esFamPiano!==!!pianoTrack?' · <span style="text-transform:none;letter-spacing:0">'+(esFamPiano?'solo para pistas de piano':'solo para pistas de instrumento')+'</span>':''}</p><div class="lib-grid">${lista.map(id=>tarjetaInst(id,{actual:id===actual,desact:!!k&&esFamPiano!==!!pianoTrack})).join('')}</div>`}).join('')}`);
+ $$('#sheetbox [data-oir]').forEach(b=>{const f=e=>{e.stopPropagation();oirInst(b.dataset.oir)};b.onclick=f;b.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')f(e)}});
+ $$('#sheetbox [data-inst]').forEach(b=>b.onclick=()=>{const id=b.dataset.inst;
+  if(k){if(cambiarInstrumento(k,id)===false)return;if(isP&&typeof buildPianos==='function')buildPianos();closeSheet();trackBar();stats();mixUI();restartIfPlaying();markDirtyAuto();toast(`${nombrePista(k)}: ahora suena con ${id==='orig'?'tu grabación':nombreInst(id)}.`);return}
+  const nk=crearPista(id);if(!nk)return;closeSheet();createEmptyTrack(nk,true);mixUI()});
+}
 
 /* ================= E7: PANEL PROVISIONAL DE DESARROLLO (solo en la versión de desarrollo) ================= */
 if(globalThis.MK_DEV)(function(){
@@ -4011,7 +4108,7 @@ if(globalThis.MK_DEV)(function(){
 /* E6: al guardar, se pide protección de datos (una vez) y se avisa si el proyecto es grande */
 {const _sp=saveProject,avisados=new Set();saveProject=async function(s){const r=await _sp(s);try{if(!ALMAC.pedido)pedirPersistencia().then(avisoPersistencia);
  if(CURRENT&&CURRENT.id&&!avisados.has(CURRENT.id)){const t=await tamanoProyecto();if(t>TAM_AVISO){avisados.add(CURRENT.id);toast(`Proyecto grande (${tamTxt(t)}). Haz una copia de seguridad y vigila el espacio del dispositivo.`)}}}catch(e){}return r}}
-if(window.__mk)Object.assign(window.__mk,{mezclaOffline,exportarMp4,exportarMidi,compartirODescargar,marcaTexto,primingAAC,crearPista,duplicarPista,eliminarPista,renombrarPista,cambiarInstrumento,colorPista,nombrePista,instDe,menuPista,exportarMidiPistas:()=>exportarMidi(),kitAbrir,kitLeer,piezaSintetica,verificarMp4,sincroniaArchivo,guardarVideo,listaVideos,pedirPersistencia,ALMAC,tamanoProyecto,escenaApp:(...a)=>escenaApp(...a)});if(window.__mk)Object.defineProperty(window.__mk,"origBuf",{get:()=>origBuf});if(window.__mk)Object.defineProperty(window.__mk,"PISTAS",{get:()=>PISTAS});
+if(window.__mk)Object.assign(window.__mk,{mezclaOffline,exportarMp4,exportarMidi,compartirODescargar,marcaTexto,primingAAC,bibliotecaInstrumentos,mixUI:()=>mixUI(),aplicarSolo,sonando,setReverbCompartida:v=>{REVERB_COMPARTIDA=!!v},crearPista,duplicarPista,eliminarPista,renombrarPista,cambiarInstrumento,colorPista,nombrePista,instDe,menuPista,exportarMidiPistas:()=>exportarMidi(),kitAbrir,kitLeer,piezaSintetica,verificarMp4,sincroniaArchivo,guardarVideo,listaVideos,pedirPersistencia,ALMAC,tamanoProyecto,escenaApp:(...a)=>escenaApp(...a)});if(window.__mk)Object.defineProperty(window.__mk,"origBuf",{get:()=>origBuf});if(window.__mk)Object.defineProperty(window.__mk,"PISTAS",{get:()=>PISTAS});
 
 qSync();
 syncVisual();
