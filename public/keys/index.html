@@ -1305,7 +1305,38 @@ self.onmessage=async e=>{
   function cajas(b, ini, fin) { const o = [], v = new DataView(b.buffer, b.byteOffset, b.byteLength); let i = ini || 0; fin = fin || b.length;
     while (i + 8 <= fin) { const n = v.getUint32(i), t = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]); if (n < 8) break; o.push({ t, i, n }); i += n; } return o; }
 
-  MK.Exportar = { wav, midi, asc, Mp4, cajas, GM, unir };
+  /* lectura de un MP4 (los que crea Mont Keys y MP4 estándar con una pista por tipo): para verificar en el propio dispositivo
+     que el archivo exportado es correcto (duración, fotogramas, retardo del AAC declarado y muestras de audio) */
+  function leerMp4(b) {
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength), u32a = i => v.getUint32(i);
+    const hijo = (ini, fin, t) => cajas(b, ini, fin).find(c => c.t === t), dentro = c => [c.i + 8, c.i + c.n];
+    const ruta = (c, ...ts) => { for (const t of ts) { if (!c) return null; c = hijo(c.i + 8, c.i + c.n, t); } return c; };
+    const moov = cajas(b).find(c => c.t === 'moov'); if (!moov) throw new Error('sin moov');
+    const pistas = [];
+    for (const tr of cajas(b, ...dentro(moov)).filter(c => c.t === 'trak')) {
+      const mdia = ruta(tr, 'mdia'), hdlr = ruta(mdia, 'hdlr'), mdhd = ruta(mdia, 'mdhd'), stbl = ruta(mdia, 'minf', 'stbl');
+      const tipo = String.fromCharCode(...b.slice(hdlr.i + 16, hdlr.i + 20)), ver = b[mdhd.i + 8];
+      const escala = ver === 1 ? u32a(mdhd.i + 28) : u32a(mdhd.i + 20), dur = ver === 1 ? u32a(mdhd.i + 36) : u32a(mdhd.i + 24);
+      const elst = ruta(tr, 'edts', 'elst'); let mediaT = 0; if (elst) { const ev = b[elst.i + 8]; mediaT = ev === 1 ? u32a(elst.i + 24) : v.getInt32(elst.i + 20); if (mediaT < 0) mediaT = 0; }
+      const stsz = ruta(stbl, 'stsz'), fijo = u32a(stsz.i + 12), n = u32a(stsz.i + 16), tam = []; for (let k = 0; k < n; k++) tam.push(fijo || u32a(stsz.i + 20 + 4 * k));
+      const stco = ruta(stbl, 'stco'), co64 = ruta(stbl, 'co64'), offs = []; if (stco) { const m = u32a(stco.i + 12); for (let k = 0; k < m; k++) offs.push(u32a(stco.i + 16 + 4 * k)); } else if (co64) { const m = u32a(co64.i + 12); for (let k = 0; k < m; k++) offs.push(u32a(co64.i + 20 + 8 * k)); }
+      const stsc = ruta(stbl, 'stsc'), ne = u32a(stsc.i + 12), ent = []; for (let k = 0; k < ne; k++) ent.push([u32a(stsc.i + 16 + 12 * k), u32a(stsc.i + 20 + 12 * k)]);
+      const muestras = []; let s = 0;
+      for (let c = 0; c < offs.length && s < n; c++) { let spc = ent[0][1]; for (const e of ent) if (c + 1 >= e[0]) spc = e[1]; let o = offs[c]; for (let k = 0; k < spc && s < n; k++) { muestras.push(b.subarray(o, o + tam[s])); o += tam[s]; s++; } }
+      const stss = ruta(stbl, 'stss'), claves = stss ? u32a(stss.i + 12) : n;
+      const stts = ruta(stbl, 'stts'), durs = []; { const m = u32a(stts.i + 12); for (let k = 0; k < m; k++) { const c = u32a(stts.i + 16 + 8 * k), d = u32a(stts.i + 20 + 8 * k); for (let j = 0; j < c; j++) durs.push(d); } }
+      const P = { tipo, escala, dur, mediaT, muestras, durs, claves };
+      const stsd = ruta(stbl, 'stsd'), ent0 = cajas(b, stsd.i + 16, stsd.i + stsd.n)[0];
+      if (tipo === 'vide') { P.ancho = v.getUint16(ent0.i + 32); P.alto = v.getUint16(ent0.i + 34); const av = hijo(ent0.i + 86, ent0.i + ent0.n, 'avcC'); if (av) P.avcC = b.slice(av.i + 8, av.i + av.n); }
+      if (tipo === 'soun') { P.canales = v.getUint16(ent0.i + 24); P.sr = v.getUint32(ent0.i + 32) >>> 16; const es = hijo(ent0.i + 36, ent0.i + ent0.n, 'esds');
+        if (es) { let i = es.i + 12; const desc = () => { const t = b[i++]; let l = 0, x; do { x = b[i++]; l = (l << 7) | (x & 127); } while (x & 128); return [t, l]; };
+          let [t] = desc(); if (t === 3) { i += 3; [t] = desc(); } if (t === 4) { i += 13; const [t5, l5] = desc(); if (t5 === 5) P.asc = b.slice(i, i + l5); } } }
+      pistas.push(P);
+    }
+    return { video: pistas.find(p => p.tipo === 'vide'), audio: pistas.find(p => p.tipo === 'soun') };
+  }
+
+  MK.Exportar = { wav, midi, asc, Mp4, cajas, GM, unir, leerMp4 };
 })();
 </script><script>
 (()=>{
@@ -3676,6 +3707,118 @@ async function tamanoProyecto(){let b=0;try{if(CURRENT&&CURRENT.audio&&typeof au
   st.vbg=null;if(a.vbg&&a.vbg.id){const V=a.vbg;cargarVideo(V.id).then(b=>b?elementoVideo(b):null).then(v=>{if(v)st.vbg={...VBG_DEF,...V,elemento:v};else toast('El vídeo de fondo de este proyecto no está en este dispositivo.')}).catch(()=>{})}}}
 {const _ea=escenaApp;escenaApp=function(extra){let e=_ea(extra);if(st.plantillaDev&&MK.Visual.PLANTILLAS[st.plantillaDev]){const k={textos:e.textos,orientacion:e.orientacion};e=MK.Visual.aplicarPlantilla(e,st.plantillaDev);Object.assign(e,k);if(st.ambManual)e.ambiente=st.amb||[];if(st.vbg&&st.vbg.elemento)e.fondo=st.vbg}return e}}
 
+/* ================= BLOQUE A: KIT DE PRUEBAS DEL IPHONE (solo en la versión de desarrollo) =================
+   Mide sin necesidad de escuchar: exportaciones de 30 s / 3 min / 5 min, sincronía verificada dentro del archivo,
+   Worker, micrófono, vídeo de fondo, proyectos y almacenamiento. Los resultados se guardan en el dispositivo
+   (si la app se cierra por falta de memoria en mitad de una prueba, queda marcada como «no terminó»). */
+const KIT_KEY='mk_kit_iphone';
+function kitLeer(){try{return JSON.parse(localStorage.getItem(KIT_KEY)||'{}')}catch(e){return {}}}
+function kitGuardar(R){try{localStorage.setItem(KIT_KEY,JSON.stringify(R))}catch(e){}}
+/* pieza de prueba determinista: piano a dos manos, violín, chelo y flauta, 96 bpm, progresión Do–Lam–Fa–Sol */
+function piezaSintetica(seg){
+ const out=[],b=.625,ACS=[[60,64,67],[57,60,64],[53,57,60],[55,59,62]];let id=1;const add=(s,e,p,v,h,inst)=>{if(s<seg)out.push({id:id++,s,e:Math.min(seg,e),p,v,h,inst:inst||null})};
+ for(let c=0,t=0;t<seg;c++,t+=4*b){const A=ACS[c%4];
+  for(let k=0;k<8;k++)add(t+k*b/2,t+k*b/2+b*.45,A[k%3]+12+(k>=6?12:0),70+(k%2?0:12),'R');
+  for(let k=0;k<4;k++)add(t+k*b,t+k*b+b*.9,A[0]-12+(k%2?7:0),66,'L');
+  add(t,t+2*b,A[(c>>1)%3]+24,80,'R','violin');add(t+2*b,t+4*b,A[((c>>1)+1)%3]+24,78,'R','violin');
+  add(t,t+4*b,A[0]-24,72,'L','cello');
+  if(c%2)for(let k=0;k<4;k++)add(t+k*b,t+k*b+b*.8,A[k%3]+24+12,74,'R','flute')}
+ return out}
+/* comprueba un MP4 exportado: estructura (sin leer el archivo entero si es grande), apertura en el reproductor y un fotograma */
+async function verificarMp4(blob){
+ const R={};const cab=new Uint8Array(await blob.slice(0,64).arrayBuffer()),dv=new DataView(cab.buffer),fty=dv.getUint32(0),md=dv.getUint32(fty);
+ const moovB=new Uint8Array(await blob.slice(fty+md).arrayBuffer());const m=MK.Exportar.leerMp4(moovB),V=m.video,A=m.audio;
+ R.fotogramasArchivo=V.muestras.length;R.durVideo=+(V.durs.reduce((x,y)=>x+y,0)/V.escala).toFixed(2);R.durAudio=A?+((A.durs.reduce((x,y)=>x+y,0)-A.mediaT)/A.escala).toFixed(2):0;R.dim=V.ancho+'×'+V.alto;R.retardoAAC=A?A.mediaT:null;
+ const el=document.createElement('video');el.muted=true;el.playsInline=true;el.setAttribute('playsinline','');el.preload='auto';el.src=URL.createObjectURL(blob);
+ R.reproductor=await new Promise(ok=>{el.onloadedmetadata=()=>ok(true);el.onerror=()=>ok(false);setTimeout(()=>ok(false),15000)});
+ if(R.reproductor){R.durReproductor=+el.duration.toFixed(2);try{el.currentTime=Math.min(el.duration/2,10);await new Promise(ok=>{el.onseeked=ok;setTimeout(ok,8000)});const c=document.createElement('canvas');c.width=54;c.height=96;const g=c.getContext('2d');g.drawImage(el,0,0,54,96);const d=g.getImageData(0,0,54,96).data;let l=0;for(let i=0;i<d.length;i+=4)l+=d[i]+d[i+1]+d[i+2];R.brilloFotograma=Math.round(l/(d.length/4*3))}catch(e){R.brilloFotograma=null}}
+ URL.revokeObjectURL(el.src);el.removeAttribute('src');el.load();
+ R.ok=R.reproductor&&Math.abs(R.durVideo-R.durAudio)<.15&&(R.brilloFotograma==null||R.brilloFotograma>2);return R}
+/* sincronía verificada en el archivo: una nota a 1,000 s → se decodifica el audio del MP4 saltando el retardo declarado */
+async function sincroniaArchivo(){
+ const bk={notes,piano:st.piano,plant:st.plantillaDev,vbg:st.vbg};
+ try{notes=[{id:1,s:1,e:1.3,p:69,v:110,h:'R'}];st.piano='cola';st.plantillaDev=null;st.vbg=null;
+  const r=await exportarMp4('1:1',{calidad:'ligera',marca:false});const b=new Uint8Array(await r.blob.arrayBuffer()),A=MK.Exportar.leerMp4(b).audio;
+  const pcm=[];const ad=new AudioDecoder({output:a=>{const n=a.numberOfFrames,x=new Float32Array(n);try{a.copyTo(x,{planeIndex:0,format:'f32-planar'})}catch(e){const c=a.numberOfChannels,y=new Float32Array(n*c);a.copyTo(y,{planeIndex:0,format:'f32'});for(let j=0;j<n;j++)x[j]=y[j*c]}pcm.push(x);a.close()},error:()=>{}});
+  ad.configure({codec:'mp4a.40.2',sampleRate:A.sr,numberOfChannels:A.canales,description:A.asc});let ts=0;A.muestras.forEach((s,i)=>{ad.decode(new EncodedAudioChunk({type:'key',timestamp:Math.round(ts*1e6/A.sr),data:s}));ts+=A.durs[i]});await ad.flush();ad.close();
+  const all=new Float32Array(pcm.reduce((x,y)=>x+y.length,0));let o=0;for(const x of pcm){all.set(x,o);o+=x.length}
+  let i=A.mediaT;while(i<all.length&&Math.abs(all[i])<.02)i++;const t=(i-A.mediaT)/A.sr;
+  return {ok:Math.abs(t-1)<.012,sonidoEn:+t.toFixed(4),errorMs:+((t-1)*1000).toFixed(1),retardoAAC:A.mediaT,retardoLimitador:r.est.retardoLimitador}}
+ finally{notes=bk.notes;st.piano=bk.piano;st.plantillaDev=bk.plant;st.vbg=bk.vbg}}
+function datosAudioVivo(){return {frecuencia:ac?ac.sampleRate:null,outputLatencyMs:ac&&ac.outputLatency!=null?Math.round(ac.outputLatency*1000):null,baseLatencyMs:ac&&ac.baseLatency!=null?Math.round(ac.baseLatency*1000):null,latenciaUsadaMs:Math.round(latSalida()*1000),ajusteManualMs:AV_MS}}
+/* vídeo de prueba creado en el propio dispositivo (no hace falta tener uno) */
+async function videoDePrueba(){const W=640,H=360,mx=new MK.Exportar.Mp4({ancho:W,alto:H,fps:30,sr:48000,canales:2});
+ const ve=new VideoEncoder({output:(c,m)=>{if(m&&m.decoderConfig&&m.decoderConfig.description&&!mx.o.avcC)mx.o.avcC=u8de(m.decoderConfig.description);const d=new Uint8Array(c.byteLength);c.copyTo(d);mx.video(d,c.timestamp,c.type==='key')},error:()=>{}});
+ ve.configure({codec:'avc1.42e01e',width:W,height:H,bitrate:1e6,framerate:30,avc:{format:'avc'}});const cv=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(W,H):Object.assign(document.createElement('canvas'),{width:W,height:H}),g=cv.getContext('2d');
+ for(let i=0;i<120;i++){g.fillStyle=`hsl(${i*3},60%,35%)`;g.fillRect(0,0,W,H);g.fillStyle='#fff';g.fillRect((i/120)*W,H-40,24,40);const f=new VideoFrame(cv,{timestamp:i*33333});ve.encode(f,{keyFrame:i%30===0});f.close()}
+ await ve.flush();ve.close();return new File(mx.cerrar(),'fondo-prueba-mont-keys.mp4',{type:'video/mp4'})}
+async function difFotogramas(blob,esc,tiempos){const v=document.createElement('video');v.muted=true;v.playsInline=true;v.src=URL.createObjectURL(blob);await new Promise(ok=>{v.onloadeddata=ok;setTimeout(ok,8000)});
+ const W=108,H=192,a=document.createElement('canvas'),b=document.createElement('canvas');a.width=b.width=W;a.height=b.height=H;const ga=a.getContext('2d'),gb=b.getContext('2d'),big=document.createElement('canvas');big.width=1080;big.height=1920;const out=[];
+ for(const t of tiempos){if(esc.fondo&&esc.fondo.tipo==='video')await MK.Visual.prepararFotograma(esc.fondo,t);MK.Visual.render(big.getContext('2d'),1080,1920,esc,t,{ta:t,dpr:1080/400,ocultas:st.hide||{}});ga.drawImage(big,0,0,W,H);
+  v.currentTime=t+.001;await new Promise(ok=>{v.onseeked=ok;setTimeout(ok,5000)});gb.drawImage(v,0,0,W,H);const x=ga.getImageData(0,0,W,H).data,y=gb.getImageData(0,0,W,H).data;let s=0;for(let i=0;i<x.length;i+=4)s+=Math.abs(x[i]-y[i])+Math.abs(x[i+1]-y[i+1])+Math.abs(x[i+2]-y[i+2]);out.push(+(s/(x.length/4*3)).toFixed(1))}
+ URL.revokeObjectURL(v.src);return out}
+const KIT_PRUEBAS={
+ info:{nombre:'Dispositivo y almacenamiento',f:async()=>{await ensureAudio();await pedirPersistencia();const ua=navigator.userAgent,ios=(ua.match(/OS (\d+)_(\d+)/)||[]).slice(1).join('.');
+  return {ok:true,iOS:ios||null,navegador:ua.slice(0,120),nucleos:navigator.hardwareConcurrency||null,pantalla:screen.width+'×'+screen.height+' @'+devicePixelRatio,inicio:!!(navigator.standalone||matchMedia('(display-mode: standalone)').matches),
+   webcodecs:typeof VideoEncoder!=='undefined'&&typeof AudioEncoder!=='undefined',offscreen:typeof OffscreenCanvas!=='undefined',proteccionDatos:ALMAC.persistente,usoMB:+(ALMAC.uso/1048576).toFixed(1),cuotaMB:Math.round(ALMAC.cuota/1048576),audio:datosAudioVivo()}}},
+ worker:{nombre:'Conversión en segundo plano (Worker)',f:async()=>{const t0=performance.now();let ok=false;try{ok=await MK.Transcripcion.autoprueba(bpFuentes())}catch(e){}return {ok,resultadoAutoprueba:MK.Transcripcion.estadoPrueba,aceleracion:MK.Transcripcion.backend||null,ms:Math.round(performance.now()-t0)}}},
+ sync:{nombre:'Sincronía dentro del archivo',f:async()=>({...(await sincroniaArchivo()),audioEnVivo:datosAudioVivo()})},
+ e30:{nombre:'Exportar 30 s',dur:30},e180:{nombre:'Exportar 3 min',dur:180},e300:{nombre:'Exportar 5 min',dur:300},
+ fondo:{nombre:'Vídeo de fondo',f:async(onp)=>{const f=await videoDePrueba(),g1=await guardarVideo(f).catch(()=>null),g2=await guardarVideo(f).catch(()=>null);const el=await elementoVideo(f);const bk={vbg:st.vbg,notes};
+  try{st.vbg={...VBG_DEF,opacidad:.7,elemento:el,id:g1&&g1.id};notes=piezaSintetica(8);const r=await exportarMp4('9:16',{calidad:'ligera',marca:true,hasta:6,onp});const esc=await fondoIndependiente(escenaApp({textos:{marca:marcaTexto()},orientacion:'vertical'}));const dif=await difFotogramas(r.blob,esc,[1,3.5,5]);
+   return {ok:dif.every(x=>x<8)&&!!(g2&&g2.duplicado),diferencia:dif,guardado:!!(g1&&g1.id),sinDuplicar:!!(g2&&g2.duplicado),perdidos:r.est.perdidos}}finally{st.vbg=bk.vbg;notes=bk.notes}}},
+ proyecto:{nombre:'Compatibilidad de proyectos',f:async()=>{const d=JSON.parse(JSON.stringify(projDoc())),n2=MK.Proyecto.normalizar(d),v1=JSON.parse(JSON.stringify(projDocV1())),n1=MK.Proyecto.normalizar(v1);
+  const r={ok:true,notasV2:(n2.notas||[]).length,notasV1:(n1.notas||[]).length,notasApp:notes.length,pistas:(n2.pistas||[]).length,formato:n2.formato};r.ok=r.notasV2===notes.length&&r.notasV1===notes.length&&n1.formato===2;
+  if(CURRENT&&CURRENT.audio){try{const u=new Uint8Array(await audioBytes(CURRENT.audio));r.audioGuardadoKB=Math.round(u.length/1024);r.audioTipo=(u[0]===0x52&&u[1]===0x49)?'WAV':'comprimido';if(r.audioTipo==='WAV')r.audioHz=new DataView(u.buffer,u.byteOffset).getUint32(24,true)}catch(e){r.audio='no se pudo leer'}}
+  return r}}
+};
+async function kitExportar(seg,onp){const bk={notes,piano:st.piano,plant:st.plantillaDev,amb:st.amb,vbg:st.vbg};
+ try{notes=piezaSintetica(seg);st.piano='cola';st.plantillaDev='golden';st.amb=MK.Visual.PLANTILLAS.golden.ambiente.map(a=>({...a}));st.vbg=null;
+  const r=await exportarMp4('9:16',{calidad:'estandar',marca:true,titulo:'Prueba',onp});const ver=await verificarMp4(r.blob);const E=r.est;
+  if(seg===30)KIT_ULTIMO=r.blob;
+  return {ok:ver.ok&&E.perdidos===0,tiempo:segTxt(E.totalMs),totalMs:E.totalMs,mezclaMs:E.mezclaMs,MB:+(E.bytes/1048576).toFixed(1),fotogramas:E.fotogramas,perdidos:E.perdidos,dibujoMedioMs:E.dibujoMedio,dibujoMaxMs:E.dibujoMax,notas:notes.length,metodo:E.metodo,codec:E.codec,...ver}}
+ finally{notes=bk.notes;st.piano=bk.piano;st.plantillaDev=bk.plant;st.amb=bk.amb;st.vbg=bk.vbg}}
+let KIT_ULTIMO=null,KIT_OCUPADO=false;
+async function kitMicrofono(seg){await ensureAudio();await wakeAudio();micBusy=true;let s=null;
+ try{s=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});const tr=s.getAudioTracks()[0],cfg=tr.getSettings?tr.getSettings():{};
+  const src=ac.createMediaStreamSource(s),sp=ac.createScriptProcessor(4096,1,1),partes=[];sp.onaudioprocess=e=>partes.push(new Float32Array(e.inputBuffer.getChannelData(0)));src.connect(sp);sp.connect(ac.destination);
+  await pausa(seg*1000);src.disconnect();sp.disconnect();const x=new Float32Array(partes.reduce((a,b)=>a+b.length,0));let o=0;for(const p of partes){x.set(p,o);o+=p.length}
+  const blob=wavBlob(x,ac.sampleRate),u=new Uint8Array(await blob.arrayBuffer()),hz=new DataView(u.buffer).getUint32(24,true);let pk=0,rms=0;for(const v of x){pk=Math.max(pk,Math.abs(v));rms+=v*v}rms=Math.sqrt(rms/Math.max(1,x.length));
+  return {ok:hz===ac.sampleRate&&x.length>ac.sampleRate*(seg-.5)&&pk>.001,guardadoHz:hz,frecuenciaApp:ac.sampleRate,microfonoHz:cfg.sampleRate||null,canales:cfg.channelCount||null,segundos:+(x.length/ac.sampleRate).toFixed(2),picoDb:pk>0?+(20*Math.log10(pk)).toFixed(1):null,nivelDb:rms>0?+(20*Math.log10(rms)).toFixed(1):null,
+   nota:ac.sampleRate<44100?'La app funciona a '+ac.sampleRate+' Hz en este momento (suele pasar con audífonos o auriculares Bluetooth conectados): la grabación se guarda a esa frecuencia, que es la máxima disponible.':'Calidad original del dispositivo.'}}
+ finally{micBusy=false;if(s)s.getTracks().forEach(t=>t.stop())}}
+function kitTexto(R){const L=['Mont Keys · Pruebas del iPhone · '+new Date().toLocaleString('es')];
+ for(const k of [...Object.keys(KIT_PRUEBAS),'mic','fotos']){for(const suf of ['','_bt']){const r=R[k+suf];if(!r)continue;const n=(KIT_PRUEBAS[k]&&KIT_PRUEBAS[k].nombre)||(k==='mic'?'Micrófono':'Compartir → Fotos');
+  const {estado,...resto}=r;L.push(`${estado==='ok'?'✅':estado==='en curso'?'⚠️ NO TERMINÓ (posible falta de memoria o la app se cerró)':'❌'} ${n}${suf?' (con Bluetooth)':''}: ${JSON.stringify(resto)}`)}}
+ return L.join('\n')}
+async function kitAbrir(){
+ const R=kitLeer();
+ const fila=k=>{const P=KIT_PRUEBAS[k]||{nombre:k==='mic'?'Micrófono (graba 5 s: toca algo en tu piano)':'Compartir → Fotos'},r=R[k],rb=R[k+'_bt'],ic=x=>!x?'·':x.estado==='ok'?'✅':x.estado==='en curso'?'⚠️':'❌';
+  return `<div class="toggle" style="align-items:center"><span>${P.nombre}<small id="kitR_${k}">${ic(r)} sin Bluetooth · ${ic(rb)} con Bluetooth</small></span>${k==='fotos'?'':`<button class="ghost" type="button" data-kit="${k}" style="flex:none;width:auto;padding:6px 12px">Probar</button>`}</div>`};
+ sheet(`<h3>Pruebas del iPhone</h3><p style="font-size:12px;margin:0 0 6px">Todo se mide automáticamente; no hace falta escuchar. Mantén la app abierta y en primer plano. Las exportaciones largas tardan varios minutos.</p>
+  <div class="toggle"><span>Ahora tengo conectados auriculares o audífonos Bluetooth<small>Los resultados se guardan aparte para comparar</small></span><input type="checkbox" class="sw2" id="kitBT"></div>
+  <button class="cta" type="button" id="kitTodo">Probar todo (sin micrófono)</button><p id="kitMsg" style="font:600 12px var(--mono);margin:8px 0"></p>
+  ${[...Object.keys(KIT_PRUEBAS),'mic','fotos'].map(fila).join('')}
+  <div class="row-btns" style="margin-top:8px"><button class="ghost" type="button" id="kitFotos" style="text-align:center">Compartir el vídeo de 30 s</button></div>
+  <div class="row-btns"><button class="chip" type="button" id="kitFotosSi">✅ Se guardó en Fotos</button><button class="chip" type="button" id="kitFotosNo">❌ No se pudo</button></div>
+  <div class="row-btns" style="margin-top:8px"><button class="cta" type="button" id="kitCopiar">Copiar resultados</button><button class="ghost" type="button" id="kitBorrar" style="text-align:center">Borrar resultados</button></div>
+  <textarea id="kitTxt" readonly style="width:100%;height:120px;font:10px var(--mono);margin-top:6px;background:rgba(0,0,0,.3);color:inherit;border-radius:8px">${kitTexto(R).replace(/</g,'&lt;')}</textarea>`);
+ const suf=()=>$('#kitBT').checked?'_bt':'',msg=t=>{const m=$('#kitMsg');if(m)m.textContent=t},refrescar=()=>{const R2=kitLeer();const t=$('#kitTxt');if(t)t.value=kitTexto(R2);for(const k of [...Object.keys(KIT_PRUEBAS),'mic','fotos']){const e=$('#kitR_'+k);if(!e)continue;const ic=x=>!x?'·':x.estado==='ok'?'✅':x.estado==='en curso'?'⚠️':'❌';e.textContent=`${ic(R2[k])} sin Bluetooth · ${ic(R2[k+'_bt'])} con Bluetooth`}};
+ let wl=null;
+ async function correr(k){const R=kitLeer(),clave=k+suf(),P=KIT_PRUEBAS[k];R[clave]={estado:'en curso',inicio:new Date().toISOString()};kitGuardar(R);msg((P?P.nombre:'Micrófono')+'…');
+  const onp=(p,m)=>msg(`${P?P.nombre:''}: ${Math.round(p*100)}%${m?' · '+m:''}`);let r;
+  try{r=k==='mic'?await kitMicrofono(5):P.dur?await kitExportar(P.dur,onp):await P.f(onp);r={estado:r.ok?'ok':'fallo',...r}}catch(e){r={estado:'error',error:String((e&&e.message)||e).slice(0,200)}}
+  delete r.ok;const R3=kitLeer();R3[clave]={...r,fecha:new Date().toISOString()};kitGuardar(R3);refrescar();return r}
+ async function bloquear(fn){if(KIT_OCUPADO)return;KIT_OCUPADO=true;try{if(navigator.wakeLock)wl=await navigator.wakeLock.request('screen').catch(()=>null)}catch(e){}$('#closeSheet').hidden=true;
+  try{await fn()}finally{KIT_OCUPADO=false;$('#closeSheet').hidden=false;try{wl&&wl.release()}catch(e){}msg('Terminado.')}}
+ $$('[data-kit]').forEach(b=>b.onclick=()=>bloquear(()=>correr(b.dataset.kit)));
+ $('#kitTodo').onclick=()=>bloquear(async()=>{for(const k of ['info','worker','sync','proyecto','fondo','e30','e180','e300'])await correr(k)});
+ $('#kitFotos').onclick=async()=>{if(!KIT_ULTIMO){toast('Primero ejecuta «Exportar 30 s».');return}const r=await compartirODescargar([{blob:KIT_ULTIMO,nombre:'Prueba Mont Keys 30 s.mp4'}]);msg('Compartir: '+r)};
+ const fotos=ok=>{const R=kitLeer();R['fotos'+suf()]={estado:ok?'ok':'fallo',fecha:new Date().toISOString()};kitGuardar(R);refrescar()};$('#kitFotosSi').onclick=()=>fotos(true);$('#kitFotosNo').onclick=()=>fotos(false);
+ $('#kitCopiar').onclick=async()=>{const t=kitTexto(kitLeer());try{await navigator.clipboard.writeText(t);toast('Resultados copiados.')}catch(e){const a=$('#kitTxt');a.focus();a.select();toast('Selecciona y copia el texto.')}};
+ $('#kitBorrar').onclick=()=>{kitGuardar({});refrescar()};
+}
+
 /* ================= E7: PANEL PROVISIONAL DE DESARROLLO (solo en la versión de desarrollo) ================= */
 if(globalThis.MK_DEV)(function(){
  const fab=document.createElement('button');fab.type='button';fab.id='devFab';fab.textContent='DEV';fab.setAttribute('aria-label','Panel de desarrollo');
@@ -3688,6 +3831,7 @@ if(globalThis.MK_DEV)(function(){
   const V=st.vbg||null,P=MK.Visual.PLANTILLAS,usadas=[...new Set(notes.map(n=>n.inst).filter(k=>k&&INST[k]))];
   const vids=await listaVideos(),tam=await tamanoProyecto();
   sheet(`<h3>Panel de desarrollo <small style="font:600 10px var(--mono);opacity:.6">provisional</small></h3>
+  <button class="cta" type="button" id="dvKit" style="margin-bottom:8px">Pruebas del iPhone</button>
   <p class="label">Plantillas temporales</p><div class="chips" id="dvTpl">${['',...Object.keys(P)].map(k=>`<button class="chip" type="button" data-k="${k}" aria-pressed="${(st.plantillaDev||'')===k}">${k?P[k].nombre:'Ninguna'}</button>`).join('')}</div>
   <p class="label">Ambiente</p><div class="chips" id="dvAmb">${MK.Visual.AMBIENTES.map(a=>`<button class="chip" type="button" data-k="${a}" aria-pressed="${(st.amb||[]).some(x=>x.tipo===a)}">${a.replace('_',' ')}</button>`).join('')}</div>
   <p class="label">Orientación de las notas</p><div class="chips" id="dvOr"><button class="chip" type="button" data-k="vertical" aria-pressed="${(st.orient||'vertical')==='vertical'}">Vertical</button><button class="chip" type="button" data-k="horizontal" aria-pressed="${st.orient==='horizontal'}">Horizontal</button></div>
@@ -3722,6 +3866,7 @@ if(globalThis.MK_DEV)(function(){
   const lp=$('#dvLoop');if(lp)lp.onchange=()=>{if(st.vbg){st.vbg.bucle=lp.checked;markDirty()}};
   const off=$('#dvVidOff');if(off)off.onclick=()=>{st.vbg=null;$('#dvVidCtl').hidden=true;$('#dvVidInfo').textContent='Sin vídeo.';markDirty()};
   $('#dvCmp').onclick=comparar;
+  $('#dvKit').onclick=()=>kitAbrir();
  }
  function markDirty(){if(CURRENT&&CURRENT.id){dirty=true;setSaveState('Cambios sin guardar');markDirtyAuto()}}
  /* compara, fotograma a fotograma, la vista previa (motor visual en vivo) con el vídeo exportado */
@@ -3748,7 +3893,7 @@ if(globalThis.MK_DEV)(function(){
 /* E6: al guardar, se pide protección de datos (una vez) y se avisa si el proyecto es grande */
 {const _sp=saveProject,avisados=new Set();saveProject=async function(s){const r=await _sp(s);try{if(!ALMAC.pedido)pedirPersistencia().then(avisoPersistencia);
  if(CURRENT&&CURRENT.id&&!avisados.has(CURRENT.id)){const t=await tamanoProyecto();if(t>TAM_AVISO){avisados.add(CURRENT.id);toast(`Proyecto grande (${tamTxt(t)}). Haz una copia de seguridad y vigila el espacio del dispositivo.`)}}}catch(e){}return r}}
-if(window.__mk)Object.assign(window.__mk,{mezclaOffline,exportarMp4,exportarMidi,compartirODescargar,marcaTexto,primingAAC,guardarVideo,listaVideos,pedirPersistencia,ALMAC,tamanoProyecto,escenaApp:(...a)=>escenaApp(...a)});if(window.__mk)Object.defineProperty(window.__mk,"origBuf",{get:()=>origBuf});
+if(window.__mk)Object.assign(window.__mk,{mezclaOffline,exportarMp4,exportarMidi,compartirODescargar,marcaTexto,primingAAC,kitAbrir,kitLeer,piezaSintetica,verificarMp4,sincroniaArchivo,guardarVideo,listaVideos,pedirPersistencia,ALMAC,tamanoProyecto,escenaApp:(...a)=>escenaApp(...a)});if(window.__mk)Object.defineProperty(window.__mk,"origBuf",{get:()=>origBuf});
 
 qSync();
 syncVisual();
