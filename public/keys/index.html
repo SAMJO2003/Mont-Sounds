@@ -1104,7 +1104,11 @@ const BP_W="AAAAAAEAAAABAAAArAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADc////AAAA
     const v = F && F.elemento; if (!v || !v.duration) return Promise.resolve();
     const tv = tiempoVideo(F, t, v.duration);
     if (Math.abs(v.currentTime - tv) < .001 && v.readyState >= 2) return Promise.resolve();
-    return new Promise(ok => { const fin = () => { v.removeEventListener('seeked', fin); ok(); }; v.addEventListener('seeked', fin); try { v.pause(); v.currentTime = tv; } catch (e) { ok(); } setTimeout(fin, 1500); });
+    /* tras el salto se espera a que el fotograma esté realmente listo (Safari puede avisar del salto antes de tenerlo,
+       sobre todo al volver al principio en un bucle) */
+    return new Promise(ok => { let hecho = false; const listo = () => { if (hecho) return; hecho = true; v.removeEventListener('seeked', fin); ok(); };
+      const fin = () => { if (v.requestVideoFrameCallback) { v.requestVideoFrameCallback(() => listo()); setTimeout(listo, 250); } else listo(); };
+      v.addEventListener('seeked', fin); try { v.pause(); v.currentTime = tv; } catch (e) { listo(); } setTimeout(listo, 2000); });
   }
 
   /* ---------- plantillas: combinaciones de capas (recursos temporales de desarrollo) ---------- */
@@ -3948,7 +3952,7 @@ async function kitExportar(seg,onp){const bk={notes,piano:st.piano,plant:st.plan
  try{notes=piezaSintetica(seg);st.piano='cola';st.plantillaDev='golden';st.amb=MK.Visual.PLANTILLAS.golden.ambiente.map(a=>({...a}));st.vbg=null;
   const r=await exportarMp4('9:16',{calidad:'estandar',marca:true,titulo:'Prueba',onp});const ver=await verificarMp4(r.blob);const E=r.est;
   if(seg===30)KIT_ULTIMO=r.blob;
-  return {ok:ver.ok&&E.perdidos===0,tiempo:segTxt(E.totalMs),totalMs:E.totalMs,mezclaMs:E.mezclaMs,MB:+(E.bytes/1048576).toFixed(1),fotogramas:E.fotogramas,perdidos:E.perdidos,dibujoMedioMs:E.dibujoMedio,dibujoMaxMs:E.dibujoMax,notas:notes.length,metodo:E.metodo,escritura:E.escritura,codec:E.codec,...ver}}
+  return {...ver,ok:ver.ok&&E.perdidos===0,tiempo:segTxt(E.totalMs),totalMs:E.totalMs,mezclaMs:E.mezclaMs,MB:+(E.bytes/1048576).toFixed(1),fotogramas:E.fotogramas,perdidos:E.perdidos,dibujoMedioMs:E.dibujoMedio,dibujoMaxMs:E.dibujoMax,notas:notes.length,metodo:E.metodo,escritura:E.escritura,codec:E.codec}}
  finally{notes=bk.notes;st.piano=bk.piano;st.plantillaDev=bk.plant;st.amb=bk.amb;st.vbg=bk.vbg}}
 let KIT_ULTIMO=null,KIT_OCUPADO=false;
 async function kitMicrofono(seg){await ensureAudio();await wakeAudio();micBusy=true;let s=null;
@@ -3969,16 +3973,16 @@ const KIT_MANUAL=[
  ['exportar','Exportación MP4, WAV y MIDI','Exportar → marca vídeo, WAV y MIDI → Exportar → Compartir. Abre cada archivo en Fotos o Archivos.'],
  ['fondo_manual','Vídeo de fondo propio','Panel DEV → Vídeo de fondo → elige un vídeo de tu carrete → exporta 30 s.'],
  ['usabilidad','Facilidad de uso en el móvil','¿Algún botón pequeño, texto cortado o paso confuso? Escríbelo en la nota.']];
-function kitTexto(R){const L=['Mont Keys · Pruebas del iPhone (v. iphone-2) · '+new Date().toLocaleString('es')];
+function kitTexto(R){const L=['Mont Keys · Pruebas del iPhone (v. iphone-3) · '+new Date().toLocaleString('es')];
  for(const [id,nm] of KIT_MANUAL)for(const suf of ['','_bt']){const r=R['m_'+id+suf];if(r)L.push(`${r.estado==='ok'?'✅':'❌'} [manual] ${nm}${suf?' (con Bluetooth)':''}${r.nota?': '+r.nota:''}`)}
  for(const k of [...Object.keys(KIT_PRUEBAS),'mic','fotos']){for(const suf of ['','_bt']){const r=R[k+suf];if(!r)continue;const n=(KIT_PRUEBAS[k]&&KIT_PRUEBAS[k].nombre)||(k==='mic'?'Micrófono':'Compartir → Fotos');
-  const {estado,...resto}=r;L.push(`${estado==='ok'?'✅':estado==='en curso'?(resto.pasoASegundoPlano?'⚠️ NO TERMINÓ: la app pasó a segundo plano (pantalla bloqueada o cambio de app)':'⚠️ NO TERMINÓ con la app en primer plano (probable falta de memoria)'):'❌'} ${n}${suf?' (con Bluetooth)':''}: ${JSON.stringify(resto)}`)}}
+  const {estado,...resto}=r;L.push(`${estado==='ok'?'✅':estado==='en curso'&&resto.ultimaSenal&&Date.now()-Date.parse(resto.ultimaSenal)<6000?'⏳ EN CURSO (espera a que termine)':estado==='en curso'?(resto.pasoASegundoPlano?'⚠️ NO TERMINÓ: la app pasó a segundo plano (pantalla bloqueada o cambio de app)':'⚠️ NO TERMINÓ con la app en primer plano (probable falta de memoria)'):'❌'} ${n}${suf?' (con Bluetooth)':''}: ${JSON.stringify(resto)}`)}}
  return L.join('\n')}
 async function kitAbrir(){
  const R=kitLeer();
  const fila=k=>{const P=KIT_PRUEBAS[k]||{nombre:k==='mic'?'Micrófono (graba 5 s: toca algo en tu piano)':'Compartir → Fotos'},r=R[k],rb=R[k+'_bt'],ic=x=>!x?'·':x.estado==='ok'?'✅':x.estado==='en curso'?'⚠️':'❌';
   return `<div class="toggle" style="align-items:center"><span>${P.nombre}<small id="kitR_${k}">${ic(r)} sin Bluetooth · ${ic(rb)} con Bluetooth</small></span>${k==='fotos'?'':`<button class="ghost" type="button" data-kit="${k}" style="flex:none;width:auto;padding:6px 12px">Probar</button>`}</div>`};
- sheet(`<h3>Pruebas del iPhone <small style="font:600 10px var(--mono);opacity:.6">v. iphone-2</small></h3><p style="font-size:12px;margin:0 0 6px">Todo se mide automáticamente; no hace falta escuchar. Mantén la app abierta y en primer plano. Las exportaciones largas tardan varios minutos.</p>
+ sheet(`<h3>Pruebas del iPhone <small style="font:600 10px var(--mono);opacity:.6">v. iphone-3</small></h3><p style="font-size:12px;margin:0 0 6px">Todo se mide automáticamente; no hace falta escuchar. Mantén la app abierta y en primer plano. Las exportaciones largas tardan varios minutos.</p>
   <div class="toggle"><span>Ahora tengo conectados auriculares o audífonos Bluetooth<small>Los resultados se guardan aparte para comparar</small></span><input type="checkbox" class="sw2" id="kitBT"></div>
   <button class="cta" type="button" id="kitTodo">Probar todo (sin micrófono)</button><p id="kitMsg" style="font:600 12px var(--mono);margin:8px 0"></p>
   ${[...Object.keys(KIT_PRUEBAS),'mic','fotos'].map(fila).join('')}
