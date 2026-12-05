@@ -1380,7 +1380,14 @@ self.onmessage=async e=>{
       const stts = ruta(stbl, 'stts'), durs = []; { const m = u32a(stts.i + 12); for (let k = 0; k < m; k++) { const c = u32a(stts.i + 16 + 8 * k), d = u32a(stts.i + 20 + 8 * k); for (let j = 0; j < c; j++) durs.push(d); } }
       const P = { tipo, escala, dur, mediaT, muestras, pos, durs, claves, clavesIdx };
       const stsd = ruta(stbl, 'stsd'), ent0 = cajas(b, stsd.i + 16, stsd.i + stsd.n)[0];
-      if (tipo === 'vide') { P.ancho = v.getUint16(ent0.i + 32); P.alto = v.getUint16(ent0.i + 34); const av = hijo(ent0.i + 86, ent0.i + ent0.n, 'avcC'); if (av) P.avcC = b.slice(av.i + 8, av.i + av.n); }
+      if (tipo === 'vide') { P.ancho = v.getUint16(ent0.i + 32); P.alto = v.getUint16(ent0.i + 34); P.entrada = ent0.t;
+        const av = hijo(ent0.i + 86, ent0.i + ent0.n, 'avcC'); if (av) P.avcC = b.slice(av.i + 8, av.i + av.n);
+        const hv = hijo(ent0.i + 86, ent0.i + ent0.n, 'hvcC'); if (hv) P.hvcC = b.slice(hv.i + 8, hv.i + hv.n);
+        /* ctts: desfase de composición (vídeos con fotogramas B, como los del iPhone) */
+        const ct = ruta(stbl, 'ctts'); P.ctts = null; if (ct) { const cv = b[ct.i + 8], m = u32a(ct.i + 12), o = []; for (let k = 0; k < m; k++) { const c = u32a(ct.i + 16 + 8 * k), d = cv === 1 ? v.getInt32(ct.i + 20 + 8 * k) : u32a(ct.i + 20 + 8 * k); for (let j = 0; j < c; j++) o.push(d); } P.ctts = o; }
+        /* rotación (el iPhone guarda los vídeos verticales en horizontal con una matriz de giro) */
+        const tk = ruta(tr, 'tkhd'); P.rotacion = 0; if (tk) { const tv = b[tk.i + 8], mi = tk.i + 12 + (tv === 1 ? 48 : 36), a = v.getInt32(mi) / 65536, bb = v.getInt32(mi + 4) / 65536; P.rotacion = ((Math.round(Math.atan2(bb, a) * 180 / Math.PI / 90) * 90) % 360 + 360) % 360; }
+        P.codec = codecVideo(P); }
       if (tipo === 'soun') { P.canales = v.getUint16(ent0.i + 24); P.sr = v.getUint32(ent0.i + 32) >>> 16; const es = hijo(ent0.i + 36, ent0.i + ent0.n, 'esds');
         if (es) { let i = es.i + 12; const desc = () => { const t = b[i++]; let l = 0, x; do { x = b[i++]; l = (l << 7) | (x & 127); } while (x & 128); return [t, l]; };
           let [t] = desc(); if (t === 3) { i += 3; [t] = desc(); } if (t === 4) { i += 13; const [t5, l5] = desc(); if (t5 === 5) P.asc = b.slice(i, i + l5); } } }
@@ -1389,7 +1396,82 @@ self.onmessage=async e=>{
     return { video: pistas.find(p => p.tipo === 'vide'), audio: pistas.find(p => p.tipo === 'soun') };
   }
 
-  MK.Exportar = { wav, midi, asc, Mp4, cajas, GM, unir, leerMp4 };
+  /* cadena de códec para VideoDecoder a partir de la configuración guardada en el archivo */
+  function codecVideo(P) {
+    const hx = x => x.toString(16).padStart(2, '0');
+    if (P.avcC) return 'avc1.' + hx(P.avcC[1]) + hx(P.avcC[2]) + hx(P.avcC[3]);
+    if (P.hvcC && P.hvcC.length > 12) { const c = P.hvcC, esp = c[1] >> 6, tier = (c[1] >> 5) & 1, perfil = c[1] & 31;
+      let comp = ((c[2] << 24) | (c[3] << 16) | (c[4] << 8) | c[5]) >>> 0, inv = 0; for (let i = 0; i < 32; i++) { inv = (inv << 1) | (comp & 1); comp >>>= 1; } inv >>>= 0;
+      const restr = Array.from(c.slice(6, 12)); while (restr.length && restr[restr.length - 1] === 0) restr.pop();
+      return (P.entrada === 'hev1' ? 'hev1' : 'hvc1') + '.' + (esp ? 'ABC'[esp - 1] : '') + perfil + '.' + inv.toString(16) + '.' + (tier ? 'H' : 'L') + c[12] + restr.map(x => '.' + x.toString(16).toUpperCase()).join(''); }
+    return null;
+  }
+  /* índice (moov) de un archivo MP4/MOV grande sin cargarlo entero: se recorren las cajas principales leyendo solo sus cabeceras */
+  async function moovDeArchivo(blob) {
+    let pos = 0; const n = blob.size;
+    while (pos + 8 <= n) {
+      const h = new DataView(await blob.slice(pos, pos + 16).arrayBuffer()); let tam = h.getUint32(0); const tipo = String.fromCharCode(h.getUint8(4), h.getUint8(5), h.getUint8(6), h.getUint8(7));
+      if (tam === 1) tam = h.getUint32(8) * 4294967296 + h.getUint32(12); else if (tam === 0) tam = n - pos;
+      if (tam < 8) break; if (tipo === 'moov') return new Uint8Array(await blob.slice(pos, pos + tam).arrayBuffer()); pos += tam;
+    }
+    throw new Error('el vídeo no tiene índice (moov)');
+  }
+  /* LECTOR DE FOTOGRAMAS de un vídeo (MP4 o MOV, H.264 o HEVC) con el decodificador del sistema.
+     Da el fotograma exacto de cualquier instante, sin depender del reproductor del navegador (Safari no siempre
+     entrega el fotograma correcto tras saltar). Pensado para avanzar en orden (exportación) y saltar en los bucles. */
+  class LectorVideo {
+    static async abrir(blob, maxLado) {
+      if (typeof VideoDecoder === 'undefined') throw new Error('sin VideoDecoder');
+      const V = leerMp4(await moovDeArchivo(blob)).video; if (!V || !V.codec) throw new Error('códec de vídeo no compatible');
+      const cfg = { codec: V.codec, description: V.avcC || V.hvcC }; const r = await VideoDecoder.isConfigSupported(cfg).catch(() => null);
+      if (!r || !r.supported) throw new Error('el dispositivo no decodifica ' + V.codec);
+      const L = new LectorVideo(); L.blob = blob; L.V = V; L.cfg = cfg; L.maxLado = maxLado || 1920;
+      // tiempos de presentación de cada muestra (en orden de decodificación)
+      let dts = 0; L.pts = V.durs.map((d, k) => { const p = (dts + (V.ctts ? V.ctts[k] : 0) - (V.mediaT || 0)) / V.escala; dts += d; return p; });
+      L.dur = dts / V.escala; L.claves = (V.clavesIdx && V.clavesIdx.length) ? V.clavesIdx : V.pos.map((_, k) => k);
+      const rot = V.rotacion % 180 !== 0, w = rot ? V.alto : V.ancho, h = rot ? V.ancho : V.alto, k = Math.min(1, L.maxLado / Math.max(w, h));
+      L.lienzo = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(Math.round(w * k), Math.round(h * k)) : Object.assign(document.createElement('canvas'), { width: Math.round(w * k), height: Math.round(h * k) });
+      L.g = L.lienzo.getContext('2d'); L.salida = []; L.reiniciar(0); return L;
+    }
+    reiniciar(desdeMuestra) {
+      try { this.dec && this.dec.state !== 'closed' && this.dec.close(); } catch (e) {} this.salida.forEach(f => { try { f.close(); } catch (e) {} }); this.salida = [];
+      this.fallo = null; this.dec = new VideoDecoder({ output: f => this.salida.push(f), error: e => { this.fallo = e; } }); this.dec.configure(this.cfg);
+      let c = 0; for (const x of this.claves) if (x <= desdeMuestra) c = x; this.sig = c; this.fin = false; this.actual = null;
+    }
+    /* el fotograma que se ve en el instante tv (segundos del vídeo), dibujado en un lienzo ya girado */
+    async fotograma(tv) {
+      const V = this.V, N = V.pos.length;
+      // muestra que se presenta en tv: la de mayor pts ≤ tv
+      if (this.actual && tv >= this.actual.pts && (this.siguientePts == null || tv < this.siguientePts)) return this.lienzo;
+      const atras = this.actual && tv < this.actual.pts, lejos = this.actual && tv - this.actual.pts > 3;
+      if (!this.actual && !this.salida.length && this.sig === 0 && !this.dec.decodeQueueSize) { /* primer uso */ }
+      if (atras || lejos || this.fin) { let obj = 0; for (let k = 0; k < N; k++) if (this.pts[k] <= tv) obj = k; this.reiniciar(obj); }
+      const masTarde = () => this.salida.some(f => f.timestamp / 1e6 > tv + 1e-4);
+      let espera = 0;
+      while (!masTarde() && !this.fallo) {
+        if (this.sig < N) { const [o, n] = V.pos[this.sig], d = new Uint8Array(await this.blob.slice(o, o + n).arrayBuffer());
+          this.dec.decode(new EncodedVideoChunk({ type: this.claves.includes(this.sig) ? 'key' : 'delta', timestamp: Math.round(this.pts[this.sig] * 1e6), data: d })); this.sig++;
+          if (this.dec.decodeQueueSize > 4) await new Promise(r => setTimeout(r, 1)); }
+        else if (!this.fin) { this.fin = true; try { await this.dec.flush(); } catch (e) {} }
+        else break;
+        if (++espera % 16 === 0) await new Promise(r => setTimeout(r, 0));
+      }
+      if (this.fallo) throw this.fallo;
+      this.salida.sort((a, b) => a.timestamp - b.timestamp);
+      let elegido = null; for (const f of this.salida) if (f.timestamp / 1e6 <= tv + 1e-4) elegido = f;
+      if (!elegido) elegido = this.salida[0]; if (!elegido) return this.lienzo;
+      // dibujar (con el giro del vídeo) y soltar los fotogramas que ya no hacen falta
+      const g = this.g, W = this.lienzo.width, H = this.lienzo.height, rot = V.rotacion; g.save(); g.translate(W / 2, H / 2); g.rotate(rot * Math.PI / 180);
+      const rw = rot % 180 ? H : W, rh = rot % 180 ? W : H; g.drawImage(elegido, -rw / 2, -rh / 2, rw, rh); g.restore();
+      const ts = elegido.timestamp; const despues = this.salida.filter(f => f.timestamp > ts);
+      this.salida.forEach(f => { if (f.timestamp <= ts) try { f.close(); } catch (e) {} }); this.salida = despues;
+      this.actual = { pts: ts / 1e6 }; this.siguientePts = despues.length ? despues[0].timestamp / 1e6 : null;
+      return this.lienzo;
+    }
+    cerrar() { try { this.dec && this.dec.state !== 'closed' && this.dec.close(); } catch (e) {} this.salida.forEach(f => { try { f.close(); } catch (e) {} }); this.salida = []; }
+  }
+
+  MK.Exportar = { wav, midi, asc, Mp4, cajas, GM, unir, leerMp4, codecVideo, moovDeArchivo, LectorVideo };
 })();
 </script><script>
 (()=>{
@@ -3667,9 +3749,14 @@ async function elegirCodec(W,H,br){
  return null;
 }
 /* el vídeo de fondo se exporta desde una copia propia del <video>: la vista en vivo no puede moverlo mientras tanto */
+/* el vídeo de fondo se lee con el decodificador del sistema (fotograma exacto, también en Safari);
+   si el formato no se puede decodificar así, se usa una copia propia del <video> como antes */
 async function fondoIndependiente(esc){const F=esc.fondo;if(!F||F.tipo!=='video'||!F.elemento)return esc;
+ try{const src=F.elemento.currentSrc||F.elemento.src,blob=await (await fetch(src)).blob(),L=await MK.Exportar.LectorVideo.abrir(blob,1920);esc.fondo={...F,elemento:L.lienzo,_lector:L};return esc}catch(e){esc._motivoLector=String((e&&e.message)||e).slice(0,120)}
  const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';v.src=F.elemento.currentSrc||F.elemento.src;
  v.setAttribute('playsinline','');await new Promise(ok=>{v.onloadeddata=ok;v.onerror=ok;setTimeout(ok,5000)});await despertarVideo(v);esc.fondo={...F,elemento:v};return esc}
+/* prepara el fondo de vídeo para el instante t (lector propio o, si no hay, el reproductor) */
+async function fondoEn(F,t){if(!F||F.tipo!=='video')return;if(F._lector){F.elemento=await F._lector.fotograma(MK.Visual.tiempoVideo(F,t,F._lector.dur))}else await MK.Visual.prepararFotograma(F,t)}
 async function escenaExport(W,H,o){
  const esc=escenaApp({textos:{marca:o.marca?marcaTexto():false},orientacion:o.orientacion||st.orient||'vertical'});
  return fondoIndependiente(esc);
@@ -3725,7 +3812,7 @@ async function exportarMp4(fmt,o){
   const vfondo=esc.fondo&&esc.fondo.tipo==='video';
   for(let i=0;i<N;i++){
    if(cancelado())throw new Cancelado();if(err)throw err;
-   const t=i/fps;if(vfondo)await MK.Visual.prepararFotograma(esc.fondo,t);
+   const t=i/fps;if(vfondo)await fondoEn(esc.fondo,t);
    const a=performance.now();fotogramaExport(g,W,H,esc,t,dOpts);const dd=performance.now()-a;est.dibujoMs+=dd;est.dibujoMax=Math.max(est.dibujoMax,dd);
    const fr=new VideoFrame(cv,{timestamp:Math.round(i*1e6/fps),duration:Math.round(1e6/fps)});ve.encode(fr,{keyFrame:i%60===0});fr.close();
    const b=performance.now();while(ve.encodeQueueSize>4||(disco&&disco.pend>8)){await pausa(1);if(err)throw err;if(disco&&disco.err)throw disco.err}est.esperaMs+=performance.now()-b;
@@ -3738,10 +3825,11 @@ async function exportarMp4(fmt,o){
   if(disco){await disco.cola;if(disco.err)throw disco.err;const fin=mx.finProgresivo();await disco.w.write(fin.moov);await disco.w.write({type:'write',position:fin.posTamMdat,data:fin.tamMdat});await disco.w.close();blob=await disco.fh.getFile()}
   else blob=new Blob(mx.cerrar(),{type:'video/mp4'});
   terminado=true;
+  if(vfondo)est.fondoVideo=esc.fondo._lector?('decodificador '+esc.fondo._lector.V.codec):('reproductor'+(esc._motivoLector?' ('+esc._motivoLector+')':''));
   Object.assign(est,{metodo:'WebCodecs',calidad:o.calidad||CALIDAD,mbps:CALIDADES[o.calidad||CALIDAD].br/1e6,totalMs:Math.round(performance.now()-T0),mezclaMs:m.ms,bytes:blob.size,duracion:+m.dur.toFixed(2),salidas,perdidos:N-salidas,dibujoMedio:+(est.dibujoMs/N).toFixed(1),dibujoMax:+est.dibujoMax.toFixed(1),esperaMs:Math.round(est.esperaMs),erroresAudio:m.errores,pico:m.pico,priming:mx.o.primingExtra,retardoLimitador:m.retardo,W,H});
   delete est.dibujoMs;onp(1,'Listo');
   return {blob,est};
- }finally{cerrar();if(disco&&!terminado){try{await disco.w.abort()}catch(e){}try{await disco.dir.removeEntry(disco.nombre)}catch(e){}}}
+ }finally{cerrar();try{esc.fondo&&esc.fondo._lector&&esc.fondo._lector.cerrar()}catch(e){}if(disco&&!terminado){try{await disco.w.abort()}catch(e){}try{await disco.dir.removeEntry(disco.nombre)}catch(e){}}}
 }
 async function abrirDiscoExport(){
  try{if(!(navigator.storage&&navigator.storage.getDirectory&&typeof FileSystemFileHandle!=='undefined'&&'createWritable' in FileSystemFileHandle.prototype))return null;
@@ -3924,7 +4012,7 @@ async function videoDePrueba(){const W=640,H=360,mx=new MK.Exportar.Mp4({ancho:W
  await ve.flush();ve.close();return new File(mx.cerrar(),'fondo-prueba-mont-keys.mp4',{type:'video/mp4'})}
 async function difFotogramas(blob,esc,tiempos){const B=new Uint8Array(await blob.arrayBuffer()),V=MK.Exportar.leerMp4(B).video,idx=tiempos.map(t=>Math.round(t*30)),DF=await fotogramasDecodificados(blob,V,idx,108,192);
  const W=108,H=192,a=document.createElement('canvas'),b=document.createElement('canvas');a.width=b.width=W;a.height=b.height=H;const ga=a.getContext('2d'),gb=b.getContext('2d'),big=document.createElement('canvas');big.width=1080;big.height=1920;const out=[];
- for(const t of tiempos){if(esc.fondo&&esc.fondo.tipo==='video')await MK.Visual.prepararFotograma(esc.fondo,t);MK.Visual.render(big.getContext('2d'),1080,1920,esc,t,{ta:t,dpr:1080/400,ocultas:st.hide||{}});ga.drawImage(big,0,0,W,H);
+ for(const t of tiempos){await fondoEn(esc.fondo,t);MK.Visual.render(big.getContext('2d'),1080,1920,esc,t,{ta:t,dpr:1080/400,ocultas:st.hide||{}});ga.drawImage(big,0,0,W,H);
   const y=DF[Math.round(t*30)];if(!y){out.push(null);continue}const x=ga.getImageData(0,0,W,H).data;let s=0;for(let i=0;i<x.length;i+=4)s+=Math.abs(x[i]-y[i])+Math.abs(x[i+1]-y[i+1])+Math.abs(x[i+2]-y[i+2]);out.push(+(s/(x.length/4*3)).toFixed(1))}
  return out}
 const KIT_PRUEBAS={
@@ -3942,7 +4030,7 @@ const KIT_PRUEBAS={
  e30:{nombre:'Exportar 30 s',dur:30},e180:{nombre:'Exportar 3 min',dur:180},e300:{nombre:'Exportar 5 min',dur:300},
  fondo:{nombre:'Vídeo de fondo',f:async(onp)=>{const f=await videoDePrueba(),g1=await guardarVideo(f).catch(()=>null),g2=await guardarVideo(f).catch(()=>null);const el=await elementoVideo(f);const bk={vbg:st.vbg,notes};
   try{st.vbg={...VBG_DEF,opacidad:.7,elemento:el,id:g1&&g1.id};notes=piezaSintetica(8);const r=await exportarMp4('9:16',{calidad:'ligera',marca:true,hasta:6,onp});const esc=await fondoIndependiente(escenaApp({textos:{marca:marcaTexto()},orientacion:'vertical'}));const dif=await difFotogramas(r.blob,esc,[1,3.5,5]);
-   return {ok:dif.every(x=>x<8)&&!!(g2&&g2.duplicado),diferencia:dif,guardado:!!(g1&&g1.id),sinDuplicar:!!(g2&&g2.duplicado),perdidos:r.est.perdidos}}finally{st.vbg=bk.vbg;notes=bk.notes}}},
+   return {ok:dif.every(x=>x!=null&&x<8)&&!!(g2&&g2.duplicado),diferencia:dif,lectura:r.est.fondoVideo,guardado:!!(g1&&g1.id),sinDuplicar:!!(g2&&g2.duplicado),perdidos:r.est.perdidos}}finally{st.vbg=bk.vbg;notes=bk.notes}}},
  proyecto:{nombre:'Compatibilidad de proyectos',f:async()=>{const d=JSON.parse(JSON.stringify(projDoc())),n2=MK.Proyecto.normalizar(d),v1=JSON.parse(JSON.stringify(projDocV1())),n1=MK.Proyecto.normalizar(v1);
   const r={ok:true,notasV2:(n2.notas||[]).length,notasV1:(n1.notas||[]).length,notasApp:notes.length,pistas:(n2.pistas||[]).length,formato:n2.formato};r.ok=r.notasV2===notes.length&&r.notasV1===notes.length&&n1.formato===2;
   if(CURRENT&&CURRENT.audio){try{const u=new Uint8Array(await audioBytes(CURRENT.audio));r.audioGuardadoKB=Math.round(u.length/1024);r.audioTipo=(u[0]===0x52&&u[1]===0x49)?'WAV':'comprimido';if(r.audioTipo==='WAV')r.audioHz=new DataView(u.buffer,u.byteOffset).getUint32(24,true)}catch(e){r.audio='no se pudo leer'}}
@@ -3973,7 +4061,7 @@ const KIT_MANUAL=[
  ['exportar','Exportación MP4, WAV y MIDI','Exportar → marca vídeo, WAV y MIDI → Exportar → Compartir. Abre cada archivo en Fotos o Archivos.'],
  ['fondo_manual','Vídeo de fondo propio','Panel DEV → Vídeo de fondo → elige un vídeo de tu carrete → exporta 30 s.'],
  ['usabilidad','Facilidad de uso en el móvil','¿Algún botón pequeño, texto cortado o paso confuso? Escríbelo en la nota.']];
-function kitTexto(R){const L=['Mont Keys · Pruebas del iPhone (v. iphone-3) · '+new Date().toLocaleString('es')];
+function kitTexto(R){const L=['Mont Keys · Pruebas del iPhone (v. iphone-4) · '+new Date().toLocaleString('es')];
  for(const [id,nm] of KIT_MANUAL)for(const suf of ['','_bt']){const r=R['m_'+id+suf];if(r)L.push(`${r.estado==='ok'?'✅':'❌'} [manual] ${nm}${suf?' (con Bluetooth)':''}${r.nota?': '+r.nota:''}`)}
  for(const k of [...Object.keys(KIT_PRUEBAS),'mic','fotos']){for(const suf of ['','_bt']){const r=R[k+suf];if(!r)continue;const n=(KIT_PRUEBAS[k]&&KIT_PRUEBAS[k].nombre)||(k==='mic'?'Micrófono':'Compartir → Fotos');
   const {estado,...resto}=r;L.push(`${estado==='ok'?'✅':estado==='en curso'&&resto.ultimaSenal&&Date.now()-Date.parse(resto.ultimaSenal)<6000?'⏳ EN CURSO (espera a que termine)':estado==='en curso'?(resto.pasoASegundoPlano?'⚠️ NO TERMINÓ: la app pasó a segundo plano (pantalla bloqueada o cambio de app)':'⚠️ NO TERMINÓ con la app en primer plano (probable falta de memoria)'):'❌'} ${n}${suf?' (con Bluetooth)':''}: ${JSON.stringify(resto)}`)}}
@@ -3982,7 +4070,7 @@ async function kitAbrir(){
  const R=kitLeer();
  const fila=k=>{const P=KIT_PRUEBAS[k]||{nombre:k==='mic'?'Micrófono (graba 5 s: toca algo en tu piano)':'Compartir → Fotos'},r=R[k],rb=R[k+'_bt'],ic=x=>!x?'·':x.estado==='ok'?'✅':x.estado==='en curso'?'⚠️':'❌';
   return `<div class="toggle" style="align-items:center"><span>${P.nombre}<small id="kitR_${k}">${ic(r)} sin Bluetooth · ${ic(rb)} con Bluetooth</small></span>${k==='fotos'?'':`<button class="ghost" type="button" data-kit="${k}" style="flex:none;width:auto;padding:6px 12px">Probar</button>`}</div>`};
- sheet(`<h3>Pruebas del iPhone <small style="font:600 10px var(--mono);opacity:.6">v. iphone-3</small></h3><p style="font-size:12px;margin:0 0 6px">Todo se mide automáticamente; no hace falta escuchar. Mantén la app abierta y en primer plano. Las exportaciones largas tardan varios minutos.</p>
+ sheet(`<h3>Pruebas del iPhone <small style="font:600 10px var(--mono);opacity:.6">v. iphone-4</small></h3><p style="font-size:12px;margin:0 0 6px">Todo se mide automáticamente; no hace falta escuchar. Mantén la app abierta y en primer plano. Las exportaciones largas tardan varios minutos.</p>
   <div class="toggle"><span>Ahora tengo conectados auriculares o audífonos Bluetooth<small>Los resultados se guardan aparte para comparar</small></span><input type="checkbox" class="sw2" id="kitBT"></div>
   <button class="cta" type="button" id="kitTodo">Probar todo (sin micrófono)</button><p id="kitMsg" style="font:600 12px var(--mono);margin:8px 0"></p>
   ${[...Object.keys(KIT_PRUEBAS),'mic','fotos'].map(fila).join('')}
@@ -4295,7 +4383,7 @@ if(globalThis.MK_DEV)(function(){
    const v=document.createElement('video');v.muted=true;v.playsInline=true;v.src=URL.createObjectURL(r.blob);await new Promise(ok=>v.onloadeddata=ok);
    const W=216,H=384,c=document.createElement('canvas');c.width=W;c.height=H;const g=c.getContext('2d'),cv=document.createElement('canvas');cv.width=W;cv.height=H;const gv=cv.getContext('2d');
    const esc=await fondoIndependiente(escenaApp({textos:{marca:marcaTexto()},orientacion:st.orient||'vertical'})),dif=[];
-   for(const t of [1,3.5,6]){if(esc.fondo&&esc.fondo.tipo==='video')await MK.Visual.prepararFotograma(esc.fondo,t);
+   for(const t of [1,3.5,6]){await fondoEn(esc.fondo,t);
     const big=document.createElement('canvas');big.width=1080;big.height=1920;MK.Visual.render(big.getContext('2d'),1080,1920,esc,t,{ta:t,dpr:1080/400,ocultas:st.hide||{}});g.drawImage(big,0,0,W,H);
     v.currentTime=t+.001;await new Promise(ok=>v.onseeked=ok);gv.drawImage(v,0,0,W,H);
     const a=g.getImageData(0,0,W,H).data,b=gv.getImageData(0,0,W,H).data;let s=0;for(let i=0;i<a.length;i+=4)s+=Math.abs(a[i]-b[i])+Math.abs(a[i+1]-b[i+1])+Math.abs(a[i+2]-b[i+2]);dif.push(+(s/(a.length/4*3)).toFixed(1))}
