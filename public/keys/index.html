@@ -275,7 +275,7 @@ div.li{cursor:default}
           </button>
           <button class="mode cam" data-rec="cam" type="button">
             <span class="ic"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 8h3l2-3h8l2 3h3v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg></span>
-            <span><h3>Manos + sonido</h3><p>Móvil fijo encima del teclado. La cámara confirma cada tecla y cada mano.</p><span class="badge pro">Pro · Máxima precisión</span></span>
+            <span><h3>Manos + sonido</h3><p>Móvil fijo encima del teclado. Por ahora la app usa el <b>sonido</b> del vídeo: la cámara todavía no reconoce manos ni teclas.</p><span class="badge pro">Pro</span></span>
           </button>
           <div class="row-btns">
             <button class="ghost" type="button" data-toast="En la app podrás importar un audio, un vídeo o una nota de voz.">Importar<small>Audio, vídeo o nota de voz</small></button>
@@ -1473,6 +1473,142 @@ self.onmessage=async e=>{
 
   MK.Exportar = { wav, midi, asc, Mp4, cajas, GM, unir, leerMp4, codecVideo, moovDeArchivo, LectorVideo };
 })();
+
+/* ==== nucleo/evaluacion.js ==== */
+/* Mont Keys · Evaluación objetiva de una transcripción frente a una referencia (Fase 3 · T1).
+   Mismo criterio que el evaluador del kit: una nota es un acierto si coincide la altura y su inicio está a ≤ 50 ms.
+   Los fallos se clasifican: octava (±12/24), nota vecina (±1/2), eco (la misma tecla repetida poco después de una nota real),
+   inventada y perdida. Sin dependencias: funciona en Node (pruebas) y en el navegador (Banco de precisión). */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis, MK = G.MK = G.MK || {};
+  const norm = n => Array.isArray(n) ? { s: n[0], e: n[1], p: n[2], v: n[3] } : n;
+
+  function evaluar(refIn, traIn, o) {
+    o = o || {}; const tol = o.tol || .05, ventanaEco = o.ventanaEco || 2.0;
+    const ref = refIn.map(norm).sort((a, b) => a.s - b.s), tra = traIn.map(norm).sort((a, b) => a.s - b.s);
+    // emparejamiento uno a uno: primero los pares más cercanos en el tiempo
+    const pares = [];
+    for (let i = 0; i < ref.length; i++) for (let j = 0; j < tra.length; j++) {
+      if (ref[i].p !== tra[j].p) continue; const d = Math.abs(ref[i].s - tra[j].s); if (d <= tol) pares.push([d, i, j]);
+    }
+    pares.sort((a, b) => a[0] - b[0]);
+    const usadoR = new Int32Array(ref.length).fill(-1), usadoT = new Int32Array(tra.length).fill(-1);
+    for (const [, i, j] of pares) if (usadoR[i] < 0 && usadoT[j] < 0) { usadoR[i] = j; usadoT[j] = i; }
+    const r = { ref: ref.length, tra: tra.length, aciertos: 0, perdidas: 0, inventadas: 0, octava: 0, vecina: 0, eco: 0 };
+    const desvInicio = [], razonDur = [], vr = [], vt = [];
+    for (let i = 0; i < ref.length; i++) {
+      const j = usadoR[i]; if (j < 0) { r.perdidas++; continue; }
+      r.aciertos++; desvInicio.push(Math.abs(ref[i].s - tra[j].s));
+      const dr = ref[i].e - ref[i].s, dt = tra[j].e - tra[j].s; if (dr > 0) razonDur.push(dt / dr);
+      if (ref[i].v != null && tra[j].v != null) { vr.push(ref[i].v); vt.push(tra[j].v); }
+    }
+    // clasificar las notas que sobran
+    for (let j = 0; j < tra.length; j++) {
+      if (usadoT[j] >= 0) continue; const t = tra[j];
+      let tipo = 'inventada';
+      for (const q of ref) { const d = Math.abs(q.s - t.s); if (d > tol) continue; const dp = Math.abs(q.p - t.p); if (dp === 12 || dp === 24) { tipo = 'octava'; break; } if (dp === 1 || dp === 2) tipo = 'vecina'; }
+      if (tipo === 'inventada') for (const q of ref) { const dt = t.s - q.s; if (q.p === t.p && dt > tol && dt <= ventanaEco) { tipo = 'eco'; break; } }
+      r[tipo === 'inventada' ? 'inventadas' : tipo]++;
+    }
+    const med = a => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; };
+    r.precision = tra.length ? r.aciertos / tra.length : 0;
+    r.recall = ref.length ? r.aciertos / ref.length : 0;
+    r.f1 = (r.precision + r.recall) ? 2 * r.precision * r.recall / (r.precision + r.recall) : 0;
+    r.desvInicioMs = desvInicio.length ? +(med(desvInicio) * 1000).toFixed(1) : null;
+    r.duracionRelativa = razonDur.length ? +med(razonDur).toFixed(2) : null;
+    r.correlacionDinamica = correlacion(vr, vt);
+    ['precision', 'recall', 'f1'].forEach(k => { r[k] = +r[k].toFixed(3); });
+    return r;
+  }
+  function correlacion(a, b) {
+    const n = a.length; if (n < 3) return null; const ma = a.reduce((x, y) => x + y, 0) / n, mb = b.reduce((x, y) => x + y, 0) / n;
+    let sab = 0, sa = 0, sb = 0; for (let i = 0; i < n; i++) { const x = a[i] - ma, y = b[i] - mb; sab += x * y; sa += x * x; sb += y * y; }
+    return sa && sb ? +(sab / Math.sqrt(sa * sb)).toFixed(3) : null;
+  }
+  /* resumen de varias evaluaciones (suma de conteos; F1 global) */
+  function resumir(lista) {
+    const t = { ref: 0, tra: 0, aciertos: 0, perdidas: 0, inventadas: 0, octava: 0, vecina: 0, eco: 0 };
+    lista.forEach(r => { for (const k in t) t[k] += r[k] || 0; });
+    t.precision = t.tra ? +(t.aciertos / t.tra).toFixed(3) : 0; t.recall = t.ref ? +(t.aciertos / t.ref).toFixed(3) : 0;
+    t.f1 = (t.precision + t.recall) ? +(2 * t.precision * t.recall / (t.precision + t.recall)).toFixed(3) : 0;
+    t.f1Medio = lista.length ? +(lista.reduce((s, r) => s + r.f1, 0) / lista.length).toFixed(3) : 0;
+    return t;
+  }
+  MK.Evaluacion = { evaluar, resumir };
+  if (typeof module !== 'undefined') module.exports = MK.Evaluacion;
+})();
+
+/* ==== nucleo/limpieza.js ==== */
+/* Mont Keys · Limpieza de la transcripción por REGLAS MODULARES que anotan (Fase 3 · T2).
+   Sustituye por dentro a mkClean sin cambiar su resultado: el perfil 'piano-actual' reproduce exactamente las mismas notas.
+   Diferencias: (1) nada se pierde: cada nota del modelo queda anotada (conservada, unida o descartada, con la regla y el motivo);
+   (2) cada regla se puede desactivar o ajustar para medirla con el Banco de precisión; (3) habrá perfiles por instrumento
+   (las reglas del piano no se aplican a otros instrumentos).
+   Entrada: notas del modelo [{s, e, p, amp, conf?}]. Salida: { notas: [[s,e,p,v,mano,dudosa]], anot: [{estado, regla, motivo, a?}] } */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis, MK = G.MK = G.MK || {};
+
+  const PERFILES = {
+    'piano-actual': {
+      nombre: 'Piano (reglas actuales)',
+      intensidad: { activa: true, min: 45 },                       // descarta notas más débiles que esto (0–127)
+      repeticion: { activa: true, ventana: .3, factor: 1.2 },      // la misma tecla en < 0,3 s y no más fuerte → se une a la anterior
+      eco: { activa: true, separacion: .35, factor: .85 },         // la misma tecla justo al acabar otra y más débil → eco
+      manos: { activa: true, ventana: 1, amplitud: 13, corte: 59 },// mano por altura alrededor (±1 s)
+      recorte: { activa: true, margen: .06 },                      // cortar una nota cuando vuelve a sonar la misma tecla
+      duracion: { activa: true, min: .06, max: 2.5 },              // duración mínima y máxima
+      dudosa: { activa: true, umbral: 60 }                         // marcar como dudosa por intensidad baja
+    }
+  };
+
+  function copiar(o) { return JSON.parse(JSON.stringify(o)); }
+  /* perfil con cambios: perfil('piano-actual', { eco: { activa: false } }) */
+  function perfil(id, cambios) { const P = copiar(PERFILES[id] || PERFILES['piano-actual']); for (const k in (cambios || {})) P[k] = { ...(P[k] || {}), ...cambios[k] }; return P; }
+
+  function aplicar(raw, P) {
+    P = P || PERFILES['piano-actual'];
+    const anot = raw.map(() => ({ estado: 'conservada', regla: null, motivo: null }));
+    // 1. intensidad (0–127) y orden por inicio (estable, como mkClean)
+    const ns = raw.map((n, i) => ({ i, s: Math.max(0, n.s), e: n.e, p: n.p, v: Math.max(1, Math.min(127, Math.round(n.amp * 127))) })).sort((a, b) => a.s - b.s);
+    const kept = [], last = {};
+    for (const n of ns) {
+      if (P.intensidad.activa && n.v < P.intensidad.min) { anot[n.i] = { estado: 'descartada', regla: 'intensidad', motivo: `intensidad ${n.v} (mínimo ${P.intensidad.min})` }; continue; }
+      const q = last[n.p];
+      if (P.repeticion.activa && q && n.s - q.s < P.repeticion.ventana && n.v < q.v * P.repeticion.factor) {
+        q.e = Math.max(q.e, n.e); anot[n.i] = { estado: 'unida', regla: 'repeticion', motivo: `la misma tecla ${(n.s - q.s).toFixed(2)} s después: se une a la anterior`, a: q.i }; continue; }
+      if (P.eco.activa && q && n.s - q.s >= P.repeticion.ventana && Math.abs(n.s - q.e) < P.eco.separacion && n.v < q.v * P.eco.factor) {
+        anot[n.i] = { estado: 'descartada', regla: 'eco', motivo: 'la misma tecla justo al terminar otra, más suave: posible eco', a: q.i }; continue; }
+      kept.push(n); last[n.p] = n;
+    }
+    // 2. manos por altura (ventana ±1 s)
+    const st2 = kept.map(n => n.s), pt = kept.map(n => n.p);
+    kept.forEach(n => {
+      if (!P.manos.activa) { n.h = n.p >= 60 ? 'R' : 'L'; return; }
+      let lo = 200, hi = -1; const ps = [];
+      for (let j = 0; j < kept.length; j++) if (Math.abs(st2[j] - n.s) < P.manos.ventana) { ps.push(pt[j]); lo = Math.min(lo, pt[j]); hi = Math.max(hi, pt[j]); }
+      if (hi - lo <= P.manos.amplitud) { ps.sort((a, b) => a - b); n.h = ps[ps.length >> 1] >= P.manos.corte ? 'R' : 'L'; } else n.h = n.p > (lo + hi) / 2 ? 'R' : 'L';
+    });
+    // 3. recorte por repetición y duración mínima/máxima
+    for (let i = 0; i < kept.length; i++) {
+      const n = kept[i];
+      if (P.recorte.activa) for (let j = i + 1; j < kept.length; j++) if (kept[j].p === n.p) { n.e = Math.min(n.e, kept[j].s - P.recorte.margen); break; }
+      if (P.duracion.activa) { const antes = n.e; n.e = Math.max(n.s + P.duracion.min, Math.min(n.e, n.s + P.duracion.max)); if (antes > n.s + P.duracion.max) anot[n.i] = { estado: 'conservada', regla: 'duracion', motivo: `duración acortada a ${P.duracion.max} s` }; }
+    }
+    const notas = kept.map(n => [+n.s.toFixed(3), +n.e.toFixed(3), n.p, n.v, n.h, P.dudosa.activa && n.v < P.dudosa.umbral ? 1 : 0]);
+    kept.forEach((n, k) => { anot[n.i].k = k; });            // índice de la nota resultante
+    return { notas, anot };
+  }
+
+  /* resumen de lo que hizo cada regla (para el informe y la interfaz) */
+  function resumen(anot) { const r = { conservadas: 0, unidas: 0, descartadas: 0, porRegla: {} }; anot.forEach(a => { if (a.estado === 'conservada') r.conservadas++; else if (a.estado === 'unida') r.unidas++; else r.descartadas++; if (a.regla) r.porRegla[a.regla] = (r.porRegla[a.regla] || 0) + 1; }); return r; }
+
+  /* transcripción original compacta para guardarla en el proyecto (≈ 40 bytes por nota) */
+  function compactar(raw) { return raw.map(n => [+n.s.toFixed(3), +n.e.toFixed(3), n.p, +n.amp.toFixed(3), n.conf != null ? +n.conf.toFixed(3) : null]); }
+  function expandir(c) { return (c || []).map(a => ({ s: a[0], e: a[1], p: a[2], amp: a[3], conf: a[4] })); }
+
+  MK.Limpieza = { PERFILES, perfil, aplicar, resumen, compactar, expandir };
+  if (typeof module !== 'undefined') module.exports = MK.Limpieza;
+})();
 </script><script>
 (()=>{
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -1560,6 +1696,8 @@ function render(g,W,H,o){
   }
   g.globalAlpha=1;
   // hit line glow
+  if(o.edit&&typeof VER_DESC!=='undefined'&&VER_DESC){const d=devicePixelRatio||1;g.save();g.setLineDash([4*d,3*d]);g.lineWidth=1.5*d;g.strokeStyle='rgba(255,179,126,.75)';
+   for(const q of descartadas()){if(q.e<t||q.s>t+LOOK)continue;const k=L.map[q.p];if(!k)continue;const yb=hit-(q.s-t)*pps,yt=hit-(q.e-t)*pps,y0=Math.max(yt,-10),y1=Math.min(yb,hit);if(y1-y0<1)continue;rr(g,k.x+k.w*.12,y0,k.w*.76,y1-y0,k.w*.3);g.stroke()}g.restore()}
   const hl=g.createLinearGradient(0,hit-6,0,hit);hl.addColorStop(0,'rgba(255,255,255,0)');hl.addColorStop(1,'rgba(255,255,255,.18)');g.fillStyle=hl;g.fillRect(0,hit-6,W,6);
   // ripples & sparks
   if(o.fxLive){
@@ -1750,7 +1888,7 @@ function recSheet(mode){
   const cam=mode==='cam';
   sheet(`<h3>${cam?'Manos + sonido':'Escuchar el piano'}</h3>
   <p>${cam?'Coloca el móvil fijo encima del teclado, con todas las teclas que vas a usar dentro del encuadre.':'Pon el móvil a 1 metro del piano, en una sala silenciosa.'}</p>
-  ${cam?'':'<p class="hint warn">Este modo es menos preciso: la IA puede confundir octavas o notas muy suaves. Podrás corregir las notas después.</p>'}
+  ${cam?'<p class="hint warn">Por ahora la app usa solo el <b>sonido</b> del vídeo: la cámara todavía no reconoce manos ni teclas. La precisión es la misma que en «Escuchar el piano».</p>':'<p class="hint warn">Este modo es menos preciso: la IA puede confundir octavas o notas muy suaves. Podrás corregir las notas después.</p>'}
   <div class="box"><div class="toggle"><span>Metrónomo<small>Para grabar a la velocidad que quieras</small></span><input type="checkbox" class="sw2" id="rMet" checked></div>
   <div class="field">Tempo<span class="tempo"><button type="button" id="rDn" aria-label="Más lento">−</button><span class="bpm" id="rBpm">${st.recBpm}<small>BPM</small></span><button type="button" id="rUp" aria-label="Más rápido">+</button></span></div>
   <button class="ghost" type="button" id="rTap" style="text-align:center">Marcar el tempo con el dedo (Tap)</button>
@@ -2492,10 +2630,10 @@ function bpNotes(frames,onsets,onsetThresh=.5,frameThresh=.3,minLen=11,energyTol
     i-=k;if(i-s<=minLen)continue;
     for(let j=s;j<i;j++){rem[j][c]=0;if(c<87)rem[j][c+1]=0;if(c>0)rem[j][c-1]=0}
     let amp=0;for(let j=s;j<i;j++)amp+=frames[j][c];amp/=(i-s);
-    out.push({sf:s,df:i-s,p:c+21,amp});
+    out.push({sf:s,df:i-s,p:c+21,amp,conf:io[s][c]});
   }
   const t=f=>(f*BPC.HOP)/BPC.SR-BPC.WOFF*Math.floor(f/BPC.ANF);
-  return out.map(o=>({s:t(o.sf),e:t(o.sf+o.df),p:o.p,amp:o.amp}));
+  return out.map(o=>({s:t(o.sf),e:t(o.sf+o.df),p:o.p,amp:o.amp,conf:o.conf}));
 }
 /* Post-proceso Mont Keys: ecos de reverb, manos y duración visual */
 function mkClean(raw){
@@ -2516,8 +2654,14 @@ function bpFuentes(){const bin=atob(BP_W),u=new Uint8Array(bin.length);for(let i
 /* en el iPhone no se prueba al abrir: cargar TensorFlow y el modelo en segundo plano ocupa mucha memoria y coincidía con las exportaciones */
 if(!IS_IOS)setTimeout(function probarWorker(){if(document.hidden){setTimeout(probarWorker,4000);return}if(typeof MK!=='undefined'&&MK.Transcripcion)MK.Transcripcion.autoprueba(bpFuentes()).then(ok=>{if(!ok)BP_WORKER_OFF=true})},4000);
 async function convertAudio(x22,onp){
-  if(!BP_WORKER_OFF&&typeof MK!=='undefined'&&MK.Transcripcion&&(MK.Transcripcion.estadoPrueba==='ok'||(IS_IOS&&MK.Transcripcion.estadoPrueba==='sin probar'))){try{const raw=await MK.Transcripcion.convertir(bpFuentes(),x22,onp);BP_ULTIMO_MOTOR='worker';if(IS_IOS)MK.Transcripcion.reiniciar();return mkClean(raw)}catch(e){BP_WORKER_OFF=true;if(IS_IOS)MK.Transcripcion.reiniciar();console.warn('Conversión en segundo plano no disponible:',e&&e.message)}}
-  const {frames,onsets}=await bpInfer(x22,onp);BP_ULTIMO_MOTOR='pagina';return mkClean(bpNotes(frames,onsets))}
+  if(!BP_WORKER_OFF&&typeof MK!=='undefined'&&MK.Transcripcion&&(MK.Transcripcion.estadoPrueba==='ok'||(IS_IOS&&MK.Transcripcion.estadoPrueba==='sin probar'))){try{const raw=await MK.Transcripcion.convertir(bpFuentes(),x22,onp);BP_ULTIMO_MOTOR='worker';if(IS_IOS)MK.Transcripcion.reiniciar();return limpiarConOriginal(raw)}catch(e){BP_WORKER_OFF=true;if(IS_IOS)MK.Transcripcion.reiniciar();console.warn('Conversión en segundo plano no disponible:',e&&e.message)}}
+  const {frames,onsets}=await bpInfer(x22,onp);BP_ULTIMO_MOTOR='pagina';return limpiarConOriginal(bpNotes(frames,onsets))}
+/* T2: la limpieza se hace con reglas modulares (idéntico resultado a mkClean, comprobado) y se conserva la transcripción
+   original del modelo para poder recuperar notas descartadas y volver atrás */
+function limpiarConOriginal(raw){if(typeof MK==='undefined'||!MK.Limpieza)return mkClean(raw);const R=MK.Limpieza.aplicar(raw);const out=R.notas;out.original=raw;return out}
+function registroTranscripcion(raw,o){return {pista:(o&&o.pista)||'piano',mano:(o&&o.mano)||null,desplazamiento:+((o&&o.desplazamiento)||0).toFixed(3),perfil:'piano-actual',modelo:'basic-pitch',fecha:new Date().toISOString(),notas:MK.Limpieza.compactar(raw),recuperadas:[]}}
+function transDe(notas){if(!notas||typeof MK==='undefined'||!MK.Limpieza)return null;if(notas.transcripciones)return notas.transcripciones;return notas.original?[registroTranscripcion(notas.original)]:null}
+let TRANSCRIPCIONES=[];
 
 /* ================= MYPIANOS + PIEZAS ================= */
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -2581,7 +2725,7 @@ async function convertPending(p){
   if(converting){toast('Ya hay una conversión en marcha.');return}converting=true;
   try{toast('Convirtiendo "'+(p.titulo||'pieza')+'" en tu móvil…');await ensureAudio();const x=await a22050(await decodificar(await audioBytes(p.audio)));
     let lastPct=-1;const notas=await convertAudio(x,q=>{const pc=Math.round(q*10)*10;if(pc!==lastPct){lastPct=pc;toast('Convirtiendo a notas… '+pc+'%')}});
-    const {id,...rest}=p;const upd={...rest,estado:'lista',notas,motor:'basic-pitch-web'};if(dbP)await dbP.doc('piezas/'+id).set(upd);toast(notas.length+' notas detectadas.');openPiece({id,...upd});
+    const {id,...rest}=p;const upd={...rest,estado:'lista',notas,motor:'basic-pitch-web'};const tr=transDe(notas);if(tr)upd.transcripciones=tr;if(dbP)await dbP.doc('piezas/'+id).set(upd);toast(notas.length+' notas detectadas.');openPiece({id,...upd});
   }catch(e){toast('No se pudo convertir ('+((e&&e.message)||'error')+').')}finally{converting=false}
 }
 
@@ -2594,7 +2738,7 @@ function recPiece(mode){
   ${ACTIVE?`<p class="saved ok">✓ Piano: ${esc(ACTIVE.nombre)} (calibrado)</p>`:`<div class="verdict warn">Todavía no has calibrado tu piano. La app entenderá mejor tus piezas si antes haces "Conoce tu piano" (unos 6 minutos, una sola vez).</div><button class="ghost" type="button" id="goWiz" style="text-align:center">Calibrar mi piano primero</button>`}
   <label class="label" for="pTitle">Título de la pieza</label><input class="inp" id="pTitle" placeholder="Ej.: Idea en La menor">
   <p>${cam?'Móvil <b>fijo encima del teclado</b>, en horizontal, a 60–80 cm, que se vean todas las teclas que usas. Buena luz y sin sombra sobre las teclas.':'Móvil en <b>trípode o silla a 1 metro</b>, a la altura del teclado, en una sala silenciosa. No lo apoyes encima del piano.'}</p>
-  ${cam?'':'<p class="hint warn">Modo escucha: precisión aproximada. Podrás corregir las notas en el editor.</p>'}
+  ${cam?'<p class="hint warn">Por ahora la app usa solo el <b>sonido</b> del vídeo: la cámara todavía no reconoce manos ni teclas. La precisión es la misma que en «Escuchar el piano».</p>':'<p class="hint warn">Modo escucha: precisión aproximada. Podrás corregir las notas en el editor.</p>'}
   <div class="box"><div class="toggle"><span>Metrónomo<small>Ayuda a que el ritmo y la partitura salgan más exactos</small></span><input type="checkbox" class="sw2" id="rMet" checked></div>
   <div class="field">Tempo<span class="tempo"><button type="button" id="rDn" aria-label="Más lento">−</button><span class="bpm" id="rBpm">${st.recBpm}<small>BPM</small></span><button type="button" id="rUp" aria-label="Más rápido">+</button></span></div>
   <button class="ghost" type="button" id="rTap" style="text-align:center">Marcar el tempo con el dedo (Tap)</button>
@@ -2627,7 +2771,7 @@ function recPiece(mode){
       const frames=[];if(cam){msg.textContent='Guardando fotogramas…';try{for(const b of await videoFrames(f))frames.push((await W.assets.upload(b,{type:'image/jpeg'})).id)}catch(e2){}}
       const scores=[];for(const sf of scoreFiles){const t=sf.type==='application/pdf'?'application/pdf':(['image/jpeg','image/png','image/webp','image/gif'].includes(sf.type)?sf.type:'image/jpeg');try{scores.push((await W.assets.upload(sf,{type:t})).id)}catch(e3){}}
       const replacing=!!SHEET_PID;const id=SHEET_PID||(SHEET_PID='k'+Date.now().toString(36));if(SHEET_OLD&&W.assets&&W.assets.delete){for(const aid of SHEET_OLD){try{await W.assets.delete(aid)}catch(e){}}}SHEET_OLD=[a.id,...frames,...scores];
-      const docData={titulo,piano:ACTIVE?ACTIVE.id:null,pianoNombre:ACTIVE?ACTIVE.nombre:null,modo:cam?'manos':'escucha',duracion:+A.dur.toFixed(1),metricas:r.m,audio:a.id,fotogramas:frames,partitura:scores,bpm:$('#rMet').checked?st.recBpm:null,compas:st.meter,estado:notas?'lista':'pendiente',notas:notas||null,motor:notas?'basic-pitch-web':null,segundos_conversion:notas?+secs:null,archivo:{nombre:f.name,tipo:f.type,bytes:f.size},creado:new Date().toISOString()};
+      const docData={titulo,piano:ACTIVE?ACTIVE.id:null,pianoNombre:ACTIVE?ACTIVE.nombre:null,modo:cam?'manos':'escucha',duracion:+A.dur.toFixed(1),metricas:r.m,audio:a.id,fotogramas:frames,partitura:scores,bpm:$('#rMet').checked?st.recBpm:null,compas:st.meter,estado:notas?'lista':'pendiente',notas:notas||null,transcripciones:transDe(notas),motor:notas?'basic-pitch-web':null,segundos_conversion:notas?+secs:null,archivo:{nombre:f.name,tipo:f.type,bytes:f.size},creado:new Date().toISOString()};
       await W.db.doc('piezas/'+id).set(docData);
       msg.className='saved ok';msg.textContent=(replacing?'Toma anterior sustituida. ':'')+(notas?(Pre?`✓ Lista: ${notas.length} notas (mano izquierda + mano derecha).`:`✓ Lista: ${notas.length} notas, convertidas en tu móvil en ${secs} s.`):'✓ Guardada en Mis piezas. Podrás convertirla desde allí.');
       const btn=document.createElement('button');btn.className='cta';btn.type='button';btn.textContent=notas?'Abrir en el editor':'Ver Mis piezas';btn.onclick=()=>{closeSheet();if(notas)openPiece({id,...docData});else go('home')};out.appendChild(btn);
@@ -2994,11 +3138,11 @@ recPiece=function(mode){
   const take={L:null,R:null};
   async function got(hand,A){
     const s=$('#sep'+hand+'s');s.textContent='Convirtiendo a notas…';
-    try{const ns=await convertAudio(A.x,p=>s.textContent='Convirtiendo a notas… '+Math.round(p*100)+'%');ns.forEach(n=>{n[4]=hand});take[hand]={A,ns};s.className='saved ok';s.textContent=`✓ ${ns.length} notas de la mano ${hand==='L'?'izquierda':'derecha'}.`}
+    try{const ns=await convertAudio(A.x,p=>s.textContent='Convirtiendo a notas… '+Math.round(p*100)+'%');ns.forEach(n=>{n[4]=hand});take[hand]={A,ns,orig:ns.original||null};s.className='saved ok';s.textContent=`✓ ${ns.length} notas de la mano ${hand==='L'?'izquierda':'derecha'}.`}
     catch(e){s.textContent='No se pudo convertir ('+((e&&e.message)||'error')+').';return}
     if(hand==='L'){$('#sepRbox').style.opacity=1;$('#sepRs').className='saved';$('#sepRs').textContent='Ahora graba la mano derecha.';micUI($('#sepR'),A2=>got('R',A2),{metro:true,max:600,label:'Grabar mano derecha',along:()=>$('#sepAlong').checked&&take.L?take.L.A.x:null})}
     if(take.L&&take.R){const a=take.L.A.x,b=take.R.A.x,n=Math.max(a.length,b.length),x=new Float32Array(n);let pk=0;for(let i=0;i<n;i++){const v=(a[i]||0)+(b[i]||0);x[i]=v;if(Math.abs(v)>pk)pk=Math.abs(v)}if(pk>.99)for(let i=0;i<n;i++)x[i]*=.98/pk;
-      const notas=[...take.L.ns,...take.R.ns].sort((p,q)=>p[0]-q[0]);
+      const notas=[...take.L.ns,...take.R.ns].sort((p,q)=>p[0]-q[0]);if(typeof MK!=='undefined'&&MK.Limpieza)notas.transcripciones=['L','R'].filter(h=>take[h].orig).map(h=>registroTranscripcion(take[h].orig,{mano:h}));
       PIECE_HRUN({name:'Manos separadas',type:'audio/pcm',size:0},{x,sr:22050,dur:n/22050,origSr:22050,ch:1},notas)}
   }
   micUI($('#sepL'),A=>got('L',A),{metro:true,max:600,label:'Grabar mano izquierda'});
@@ -3118,7 +3262,7 @@ function applySettings(a){if(!a)return;
   const gt=$('#gridT');if(gt)gt.checked=st.gridLines!==false;buildPianos();syncPedal();applyMix();syncVisual();stats();
 }
 function setSaveState(t,ok){const el=$('#saveState');if(!el)return;el.textContent=t;el.style.color=ok?'var(--accent)':'var(--muted)'}
-function projDoc(extra){const d=projDocV1(extra);if(!(typeof MK!=='undefined'&&MK.Proyecto))return d;const v2=MK.Proyecto.aV2(d,{artNotas:notes.map(n=>n.art||null),artPistas:st.ta||{}});
+function projDoc(extra){const d=projDocV1(extra);if(TRANSCRIPCIONES.length)d.transcripciones=TRANSCRIPCIONES;else delete d.transcripciones;if(!(typeof MK!=='undefined'&&MK.Proyecto))return d;const v2=MK.Proyecto.aV2(d,{artNotas:notes.map(n=>n.art||null),artPistas:st.ta||{}});
   return MK.Proyecto.aV3(v2,instDe,esPianoInst,{extra:st.extraTracks||[],ficha:k=>({nombre:nombrePista(k),color:(INST[k]&&INST[k].color)||null,orden:ordenPista(k)})})}
 function projDocV1(extra){const base=CURRENT?(({id,_buf,...r})=>r)(CURRENT):{};return {...base,notas:notes.map(n=>[+n.s.toFixed(3),+n.e.toFixed(3),n.p,n.v,n.h,n.doubt?1:0,n.marks||null,n.color||null,n.inst||null]),grid:st.gridFixed||null,bpm:curBpm(),compas:st.meter,duracion:+DUR.toFixed(1),estado:'lista',ajustes:getSettings(),autom:st.autom||[],automT:st.automT||{},editado:new Date().toISOString(),...(extra||{})}}
 async function saveProject(silent){
@@ -3192,8 +3336,8 @@ async function importProject(file){
 /* marca cambios y autoguarda */
 const _stats7=stats;stats=function(){_stats7();const sg=noteSig();if(lastSig&&sg!==lastSig&&CURRENT){dirty=true;setSaveState(CURRENT.id?'Cambios sin guardar':'Pieza de ejemplo: toca Guardar para crear tu proyecto');if(autosave&&CURRENT.id){clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveProject(true),2000)}}if(!lastSig)lastSig=sg};
 ['#pianos','#tpls','#fx','#bgs','#rooms','#swR','#swL'].forEach(sel=>{const el=$(sel);if(el)el.addEventListener('click',()=>setTimeout(()=>{if(CURRENT&&CURRENT.id&&autosave){clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveProject(true),2000)}},0))});
-const _openPiece=openPiece;openPiece=async function(p){st.userKeys=false;await _openPiece(p);st.autom=Array.isArray(p.autom)?p.autom:[];st.automT=p.automT||{};if(typeof autoSync==='function')autoSync();st.focus=null;clearTimeout(saveTimer);applySettings({...defaultSettings(),...(p.ajustes||{})});clearTimeout(saveTimer);lastSig=noteSig();dirty=false;setSaveState(p.id?'Guardado ✓':'Sin guardar',!!p.id)};
-const _openExample=openExample;openExample=async function(){st.userKeys=false;await _openExample();st.autom=[];st.automT={};st.automFX={};st.autoParam='vol';if(typeof autoSync==='function')autoSync();clearTimeout(saveTimer);st.focus=null;applySettings(defaultSettings());clearTimeout(saveTimer);lastSig=noteSig();setSaveState('Pieza de ejemplo: toca Guardar para crear tu proyecto')};
+const _openPiece=openPiece;openPiece=async function(p){st.userKeys=false;TRANSCRIPCIONES=Array.isArray(p.transcripciones)?JSON.parse(JSON.stringify(p.transcripciones)):[];CACHE_DESC=null;await _openPiece(p);st.autom=Array.isArray(p.autom)?p.autom:[];st.automT=p.automT||{};if(typeof autoSync==='function')autoSync();st.focus=null;clearTimeout(saveTimer);applySettings({...defaultSettings(),...(p.ajustes||{})});clearTimeout(saveTimer);lastSig=noteSig();dirty=false;setSaveState(p.id?'Guardado ✓':'Sin guardar',!!p.id)};
+const _openExample=openExample;openExample=async function(){st.userKeys=false;TRANSCRIPCIONES=[];CACHE_DESC=null;await _openExample();st.autom=[];st.automT={};st.automFX={};st.autoParam='vol';if(typeof autoSync==='function')autoSync();clearTimeout(saveTimer);st.focus=null;applySettings(defaultSettings());clearTimeout(saveTimer);lastSig=noteSig();setSaveState('Pieza de ejemplo: toca Guardar para crear tu proyecto')};
 $('#exPiece').onclick=openExample;
 window.addEventListener('beforeunload',e=>{if(dirty&&CURRENT&&CURRENT.id){saveProject(true)}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&dirty&&CURRENT&&CURRENT.id)saveProject(true)});
@@ -3387,6 +3531,7 @@ function newTrackSheet(pre){
   async function finishTrack(A){
     const msg=$('#ntMsg');msg.className='saved';msg.textContent='Convirtiendo a notas…';
     let ns;try{ns=await convertAudio(A.x,p=>msg.textContent='Convirtiendo a notas… '+Math.round(p*100)+'%')}catch(e){msg.textContent='No se pudo convertir ('+((e&&e.message)||'error')+').';return}
+    const origPista=ns.original||null;
     const shift=listen&&PLAY_AT?(tStart+capT0-PLAY_AT):tStart;
     const key=inst==='piano'?'piano':((pistasUsadas().includes(inst)||PISTAS[inst])?crearPista(inst):inst);if(!key){msg.textContent=`Máximo ${MAX_PISTAS} pistas por proyecto.`;return}
     pushUndo();const base=Date.now(),added=[];
@@ -3394,6 +3539,7 @@ function newTrackSheet(pre){
       if(listen&&notes.some(q=>q.p===r[2]&&Math.abs(q.s-s)<.1&&(q.inst||'piano')!==key))return;
       const n={id:base+i,s:Math.max(0,s),e:Math.max(s+.06,e),p:r[2],v:r[3],h:r[4],doubt:!!r[5],marks:null,color:key==='piano'?null:INST[key].color,inst:key==='piano'?null:key};notes.push(n);added.push(n)});
     selSet.clear();added.forEach(n=>selSet.add(n.id));
+    if(origPista&&typeof MK!=='undefined'&&MK.Limpieza)TRANSCRIPCIONES.push(registroTranscripcion(origPista,{pista:key,desplazamiento:shift}));
     DUR=Math.max(DUR,...added.map(n=>n.e+1));
     if(snapOn&&added.length&&GRID){const f=st.qdiv||.5;added.forEach(n=>{const dur=beatPos(n.e)-beatPos(n.s),s=snapT(n.s,f),db=Math.max(f,Math.round(dur/f)*f);n.s=Math.max(0,s);n.e=beatTime(beatPos(s)+db)-.02;n.doubt=false})}
     st.focus=key;st.multi=true;$('#tMulti').setAttribute('aria-pressed','true');st.t=Math.max(0,tStart-.5);lastT=st.t;
@@ -4112,6 +4258,7 @@ function menuPista(k){
   <p class="label" style="margin-top:10px">Instrumento: <b style="text-transform:none">${actual==='orig'?'Tu grabación':nombreInst(actual)}</b></p><button class="ghost" type="button" id="mpLib" style="text-align:center">Cambiar instrumento…</button>
   ${k==='piano'?'':`<label class="label" style="display:flex;align-items:center;gap:8px;margin-top:10px">Color <input type="color" id="mpCol" value="${(INST[k]&&INST[k].color)||'#dfe8f5'}"></label>`}
   <p class="label" style="margin-top:10px">Articulación de la pista</p><div id="mpArt"></div>
+  ${TRANSCRIPCIONES.some(t=>(t.pista||'piano')===k)?`<button class="ghost" type="button" id="mpTrans" style="text-align:center;margin-top:8px">Transcripción original (notas descartadas: ${descartadas().filter(q=>(q.pista||'piano')===k).length})</button>`:''}
   ${PISTAS[k]&&PISTAS[k].preset&&pistasUsadas().filter(x=>PISTAS[x]&&PISTAS[x].preset&&PISTAS[x].preset.id===PISTAS[k].preset.id).length?`<button class="ghost" type="button" id="mpQuitPre" style="text-align:center;margin-top:8px">Quitar todas las capas de «${PISTAS[k].preset.nombre.replace(/</g,'&lt;')}»</button>`:''}
   <div class="row-btns" style="margin-top:10px"><button class="ghost" type="button" id="mpDup" style="text-align:center">Duplicar pista</button><button class="ghost" type="button" id="mpDel" style="text-align:center;color:var(--danger)">Eliminar pista</button></div>
   <p class="label" style="margin-top:12px">Añadir otra pista de piano <small style="opacity:.7">(con sus propios ajustes)</small></p><div class="chips" id="mpPno">${['cola','vertical','felt'].map(x=>`<button class="chip" type="button" data-k="${x}">${PIANOS[x].name}</button>`).join('')}</div>
@@ -4120,6 +4267,7 @@ function menuPista(k){
  $('#mpNom').onchange=e=>{renombrarPista(k,e.target.value);listo()};
  $('#mpLib').onclick=()=>bibliotecaInstrumentos({pista:k});
  pintarArtPicker($('#mpArt'),{pista:k});
+ const mt=$('#mpTrans');if(mt)mt.onclick=()=>hojaTranscripcion(k);
  const qp=$('#mpQuitPre');if(qp)qp.onclick=()=>{const nm=PISTAS[k].preset.nombre,c=quitarPreset(PISTAS[k].preset.id);closeSheet();toast(`${c} capa${c===1?'':'s'} de «${nm}» quitada${c===1?'':'s'}. Las notas originales siguen intactas (Deshacer en Notas).`)};
  $$('#mpInst .chip').forEach(b=>b.onclick=()=>{if(cambiarInstrumento(k,b.dataset.k)!==false){$$('#mpInst .chip').forEach(x=>x.setAttribute('aria-pressed',x===b));if(k==='piano'&&typeof buildPianos==='function')buildPianos();listo();toast(`${nombrePista(k)}: ahora suena con ${k==='piano'?PIANOS[b.dataset.k].name:nombreInst(b.dataset.k)}.`)}});
  const col=$('#mpCol');if(col)col.oninput=()=>{colorPista(k,col.value);listo()};
@@ -4326,6 +4474,72 @@ function hojaPresets(){const O=origenPreset();let P=null;
 function abOriginal(){if(!origBuf){toast('Esta pieza no tiene grabación original.');return}if(st.piano==='orig'){st.piano=st.pianoVirtual&&st.pianoVirtual!=='orig'?st.pianoVirtual:'cola'}else{st.pianoVirtual=st.piano;st.piano='orig'}
  if(typeof buildPianos==='function')buildPianos();if(typeof syncPedal==='function')syncPedal();mixUI();restartIfPlaying();toast(st.piano==='orig'?'Escuchas: tu grabación original.':'Escuchas: '+nombreInst(st.piano)+' (virtual).')}
 
+/* ================= T2: TRANSCRIPCIÓN ORIGINAL · NOTAS DESCARTADAS · VOLVER AL ORIGINAL ================= */
+let CACHE_DESC=null,VER_DESC=false;
+function descartadas(){if(CACHE_DESC)return CACHE_DESC;const out=[];if(typeof MK==='undefined'||!MK.Limpieza){CACHE_DESC=out;return out}
+ TRANSCRIPCIONES.forEach((tr,ti)=>{const raw=MK.Limpieza.expandir(tr.notas),R=MK.Limpieza.aplicar(raw,MK.Limpieza.perfil(tr.perfil||'piano-actual')),rec=new Set(tr.recuperadas||[]);
+  R.anot.forEach((a,i)=>{if(a.estado==='conservada'||rec.has(i))return;const n=raw[i],dz=tr.desplazamiento||0;out.push({ti,i,s:n.s+dz,e:n.e+dz,p:n.p,v:Math.round(n.amp*127),conf:n.conf,pista:tr.pista,mano:tr.mano,estado:a.estado,regla:a.regla,motivo:a.motivo})})});
+ CACHE_DESC=out.sort((a,b)=>a.s-b.s);return CACHE_DESC}
+function recuperarDescartada(q){const tr=TRANSCRIPCIONES[q.ti];if(!tr)return;tr.recuperadas=tr.recuperadas||[];if(!tr.recuperadas.includes(q.i))tr.recuperadas.push(q.i);
+ const pista=q.pista||'piano';notes.push({id:Date.now()*10+Math.floor(Math.random()*9)+notes.length,s:Math.max(0,q.s),e:Math.max(q.s+.06,Math.min(q.e,q.s+2.5)),p:q.p,v:Math.max(30,q.v),h:q.mano||(q.p>=60?'R':'L'),doubt:true,marks:null,color:pista==='piano'?null:((INST[pista]&&INST[pista].color)||null),inst:pista==='piano'?null:pista});CACHE_DESC=null}
+function volverAlOriginal(pista){const ts=TRANSCRIPCIONES.filter(t=>(t.pista||'piano')===pista);if(!ts.length)return 0;pushUndo();notes=notes.filter(n=>(n.inst||'piano')!==pista);let k=0;const base=Date.now()*10;
+ ts.forEach(tr=>{tr.recuperadas=[];MK.Limpieza.aplicar(MK.Limpieza.expandir(tr.notas),MK.Limpieza.perfil(tr.perfil||'piano-actual')).notas.forEach(a=>{const dz=tr.desplazamiento||0;notes.push({id:base+(k++),s:a[0]+dz,e:a[1]+dz,p:a[2],v:a[3],h:tr.mano||a[4],doubt:!!a[5],marks:null,color:pista==='piano'?null:((INST[pista]&&INST[pista].color)||null),inst:pista==='piano'?null:pista})})});
+ CACHE_DESC=null;stats();restartIfPlaying();markDirtyAuto();return k}
+const REGLA_TXT={intensidad:'Muy suaves',eco:'Posibles ecos',repeticion:'Repeticiones unidas',duracion:'Acortadas'};
+function hojaTranscripcion(pista){const ts=TRANSCRIPCIONES.filter(t=>(t.pista||'piano')===pista);
+ if(!ts.length){sheet(`<h3>Transcripción original</h3><p>Esta pista no tiene transcripción original guardada: se creó antes de esta versión, a mano o desde la pieza de ejemplo. Las piezas que conviertas a partir de ahora la guardan.</p>`);return}
+ const ds=descartadas().filter(q=>(q.pista||'piano')===pista),porRegla={};ds.forEach(q=>{(porRegla[q.regla]=porRegla[q.regla]||[]).push(q)});const nm=x=>NAMES[x%12]+(Math.floor(x/12)-1);
+ sheet(`<h3>Transcripción original · ${nombrePista(pista).replace(/</g,'&lt;')}</h3>
+  <p style="font-size:13px;margin:0 0 6px">La app guarda todo lo que detectó la IA. La limpieza automática descartó o unió <b>${ds.length}</b> nota${ds.length===1?'':'s'}. <b>No son errores confirmados:</b> puedes recuperar las que fueran buenas.</p>
+  <div class="toggle"><span>Mostrarlas en Notas<small>Con un contorno naranja discontinuo, sin sonar</small></span><input type="checkbox" class="sw2" id="tdVer" ${VER_DESC?'checked':''}></div>
+  ${Object.keys(porRegla).map(r=>`<div class="box" style="gap:6px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>${REGLA_TXT[r]||r} (${porRegla[r].length})</b><button class="chip" type="button" data-rtodas="${r}">Recuperar todas</button></div>
+   ${porRegla[r].slice(0,60).map(q=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px"><span><b>${nm(q.p)}</b> · ${q.s.toFixed(2).replace('.',',')} s · ${q.motivo}</span><button class="chip" type="button" data-rec="${q.ti}:${q.i}" style="flex:none">Recuperar</button></div>`).join('')}${porRegla[r].length>60?`<small>…y ${porRegla[r].length-60} más</small>`:''}</div>`).join('')}
+  <button class="ghost" type="button" id="tdVolver" style="text-align:center;margin-top:8px">Volver a la transcripción original…</button>`);
+ $('#tdVer').onchange=e=>{VER_DESC=e.target.checked;toast(VER_DESC?'Notas descartadas visibles en Notas (contorno naranja).':'Notas descartadas ocultas.')};
+ const tras=()=>{CACHE_DESC=null;stats();restartIfPlaying();markDirtyAuto();hojaTranscripcion(pista)};
+ $$('#sheetbox [data-rec]').forEach(b=>b.onclick=()=>{const [ti,i]=b.dataset.rec.split(':').map(Number),q=ds.find(x=>x.ti===ti&&x.i===i);if(!q)return;pushUndo();recuperarDescartada(q);toast(`${nm(q.p)} recuperada (marcada como dudosa para revisarla).`);tras()});
+ $$('#sheetbox [data-rtodas]').forEach(b=>b.onclick=()=>{const L=porRegla[b.dataset.rtodas]||[];if(!L.length)return;pushUndo();L.forEach(recuperarDescartada);toast(`${L.length} notas recuperadas (marcadas como dudosas).`);tras()});
+ $('#tdVolver').onclick=()=>{sheet(`<h3>¿Volver a la transcripción original?</h3><p>Las notas de <b>${nombrePista(pista).replace(/</g,'&lt;')}</b> se recalculan desde lo que detectó la IA, con la limpieza automática. <b>Tus ediciones en esa pista se pierden</b>, pero puedes recuperarlas con <b>Deshacer</b> (en Notas). Las demás pistas no cambian.</p><button class="cta" type="button" id="tdSi">Volver al original</button>`);
+  $('#tdSi').onclick=()=>{const k=volverAlOriginal(pista);closeSheet();trackBar();if(typeof mixUI==='function')mixUI();toast(`${nombrePista(pista)}: ${k} notas recalculadas desde la transcripción original.`)}};
+}
+
+/* ================= T1: BANCO DE PRECISIÓN (solo desarrollo) =================
+   Transcribe el material de prueba con la cadena real de la app y lo evalúa contra su MIDI de referencia.
+   El material actual es SIMULADO (render con los samples de «Piano Notas.wav»): sus resultados no sustituyen a
+   las grabaciones reales del kit. Se guarda en caché lo que detecta la IA, así cada variante de reglas se evalúa al instante. */
+const BANCO={base:'banco/',cache:{},ultimo:null};
+const BANCO_VARIANTES=[
+ ['sin-limpieza','Sin limpieza (lo que detecta la IA)',null],
+ ['piano-actual','Reglas actuales (piano)',{}],
+ ['sin-intensidad','Sin la regla de intensidad mínima',{intensidad:{activa:false}}],
+ ['sin-repeticion','Sin unir repeticiones',{repeticion:{activa:false}}],
+ ['sin-eco','Sin quitar ecos',{eco:{activa:false}}],
+ ['sin-recorte','Sin recortar por repetición',{recorte:{activa:false}}],
+ ['sin-duracion','Sin duración máxima',{duracion:{activa:false}}],
+ ['intensidad-30','Intensidad mínima 30 (en vez de 45)',{intensidad:{min:30}}],
+ ['intensidad-60','Intensidad mínima 60',{intensidad:{min:60}}]];
+async function bancoTranscribir(arch,onp){const k=arch.audio;if(BANCO.cache[k])return BANCO.cache[k];await ensureAudio();
+ const ab=await (await fetch(BANCO.base+encodeURIComponent(arch.audio))).arrayBuffer(),x=await a22050(await decodificar(ab)),r=await bpInfer(x,onp),raw=bpNotes(r.frames,r.onsets);BANCO.cache[k]=raw;return raw}
+function bancoNotas(raw,cambios){if(cambios===null)return raw.map(n=>[n.s,n.e,n.p,Math.round(n.amp*127)]);return MK.Limpieza.aplicar(raw,MK.Limpieza.perfil('piano-actual',cambios)).notas}
+async function bancoEjecutar(onp){const idx=await (await fetch(BANCO.base+'indice.json')).json(),filas=[];const t0=performance.now();
+ for(let i=0;i<idx.archivos.length;i++){const a=idx.archivos[i];onp&&onp(i/idx.archivos.length,a.pieza+' · '+a.variante);const raw=await bancoTranscribir(a);
+  for(const [id,,cambios] of BANCO_VARIANTES){const r=MK.Evaluacion.evaluar(a.referencia,bancoNotas(raw,cambios));filas.push({pieza:a.pieza,material:a.variante,reglas:id,...r})}}
+ const resumen={};for(const [id,nm] of BANCO_VARIANTES){const L=filas.filter(f=>f.reglas===id);resumen[id]={nombre:nm,...MK.Evaluacion.resumir(L),porMaterial:Object.fromEntries([...new Set(L.map(f=>f.material))].map(m=>[m,MK.Evaluacion.resumir(L.filter(f=>f.material===m)).f1]))}}
+ BANCO.ultimo={fecha:new Date().toISOString(),simulado:!!idx.simulado,origen:idx.origen,archivos:idx.archivos.length,ms:Math.round(performance.now()-t0),resumen,filas};return BANCO.ultimo}
+function bancoTexto(R){const L=[`Mont Keys · Banco de precisión · ${new Date(R.fecha).toLocaleString('es')} · ${R.simulado?'MATERIAL SIMULADO (no es una validación acústica real)':'material real'}`,`${R.archivos} archivos · ${(R.ms/1000).toFixed(1)} s`,'Reglas | F1 | precisión | exhaustividad | octava | eco | vecina | inventadas | perdidas | F1 por material'];
+ for(const id in R.resumen){const x=R.resumen[id];L.push(`${x.nombre} | ${x.f1} | ${x.precision} | ${x.recall} | ${x.octava} | ${x.eco} | ${x.vecina} | ${x.inventadas} | ${x.perdidas} | ${Object.entries(x.porMaterial).map(([m,f])=>m+' '+f).join(', ')}`)}
+ return L.join('\n')}
+async function bancoAbrir(){
+ sheet(`<h3>Banco de precisión <small style="font:600 10px var(--mono);opacity:.6">desarrollo</small></h3><p style="font-size:13px;margin:0 0 6px">Transcribe el material de prueba con la cadena real de la app y lo compara con el MIDI de referencia. <b>El material actual es simulado</b> (tu piano renderizado desde el MIDI del kit): sirve para comparar reglas, no sustituye a las grabaciones reales.</p>
+  <button class="cta" type="button" id="bcRun">Ejecutar</button><p id="bcMsg" style="font:600 12px var(--mono);margin:8px 0"></p><div id="bcRes"></div>`);
+ $('#bcRun').onclick=async()=>{const m=$('#bcMsg');$('#bcRun').disabled=true;$('#closeSheet').hidden=true;
+  try{const R=await bancoEjecutar((p,t)=>{m.textContent=Math.round(p*100)+'% · '+t});m.textContent='Terminado en '+(R.ms/1000).toFixed(1)+' s.';
+   $('#bcRes').innerHTML=`<div style="overflow-x:auto"><table style="font:11px var(--mono);border-collapse:collapse;width:100%">${['<tr><th align=left>Reglas</th><th>F1</th><th>Prec.</th><th>Exh.</th><th>Oct.</th><th>Eco</th><th>Inv.</th><th>Perd.</th></tr>',...Object.values(R.resumen).map(x=>`<tr><td>${x.nombre}</td><td align=center><b>${x.f1}</b></td><td align=center>${x.precision}</td><td align=center>${x.recall}</td><td align=center>${x.octava}</td><td align=center>${x.eco}</td><td align=center>${x.inventadas}</td><td align=center>${x.perdidas}</td></tr>`)].join('')}</table></div>
+    <textarea readonly style="width:100%;height:110px;font:10px var(--mono);margin-top:8px;background:rgba(0,0,0,.3);color:inherit;border-radius:8px">${bancoTexto(R).replace(/</g,'&lt;')}</textarea>`}
+  catch(e){m.textContent='No se pudo ejecutar: '+((e&&e.message)||e)+'. El material está en pruebas/banco/material y solo se sirve en el Mac de desarrollo.'}
+  finally{$('#bcRun').disabled=false;$('#closeSheet').hidden=false}};
+}
+
 /* ================= E7: PANEL PROVISIONAL DE DESARROLLO (solo en la versión de desarrollo) ================= */
 if(globalThis.MK_DEV)(function(){
  const fab=document.createElement('button');fab.type='button';fab.id='devFab';fab.textContent='DEV';fab.setAttribute('aria-label','Panel de desarrollo');
@@ -4338,7 +4552,7 @@ if(globalThis.MK_DEV)(function(){
   const V=st.vbg||null,P=MK.Visual.PLANTILLAS,usadas=pistasUsadas().filter(k=>k!=='piano'&&INST[k]);
   const vids=await listaVideos(),tam=await tamanoProyecto();
   sheet(`<h3>Panel de desarrollo <small style="font:600 10px var(--mono);opacity:.6">provisional</small></h3>
-  <button class="cta" type="button" id="dvKit" style="margin-bottom:8px">Pruebas del iPhone</button>
+  <button class="cta" type="button" id="dvKit" style="margin-bottom:8px">Pruebas del iPhone</button><button class="ghost" type="button" id="dvBanco" style="text-align:center;margin-bottom:8px">Banco de precisión</button>
   <p class="label">Plantillas temporales</p><div class="chips" id="dvTpl">${['',...Object.keys(P)].map(k=>`<button class="chip" type="button" data-k="${k}" aria-pressed="${(st.plantillaDev||'')===k}">${k?P[k].nombre:'Ninguna'}</button>`).join('')}</div>
   <p class="label">Ambiente</p><div class="chips" id="dvAmb">${MK.Visual.AMBIENTES.map(a=>`<button class="chip" type="button" data-k="${a}" aria-pressed="${(st.amb||[]).some(x=>x.tipo===a)}">${a.replace('_',' ')}</button>`).join('')}</div>
   <p class="label">Orientación de las notas</p><div class="chips" id="dvOr"><button class="chip" type="button" data-k="vertical" aria-pressed="${(st.orient||'vertical')==='vertical'}">Vertical</button><button class="chip" type="button" data-k="horizontal" aria-pressed="${st.orient==='horizontal'}">Horizontal</button></div>
@@ -4373,7 +4587,7 @@ if(globalThis.MK_DEV)(function(){
   const lp=$('#dvLoop');if(lp)lp.onchange=()=>{if(st.vbg){st.vbg.bucle=lp.checked;markDirty()}};
   const off=$('#dvVidOff');if(off)off.onclick=()=>{st.vbg=null;$('#dvVidCtl').hidden=true;$('#dvVidInfo').textContent='Sin vídeo.';markDirty()};
   $('#dvCmp').onclick=comparar;
-  $('#dvKit').onclick=()=>kitAbrir();
+  $('#dvKit').onclick=()=>kitAbrir();$('#dvBanco').onclick=()=>bancoAbrir();
  }
  function markDirty(){if(CURRENT&&CURRENT.id){dirty=true;setSaveState('Cambios sin guardar');markDirtyAuto()}}
  /* compara, fotograma a fotograma, la vista previa (motor visual en vivo) con el vídeo exportado */
@@ -4402,7 +4616,7 @@ if(globalThis.MK_DEV)(function(){
 /* E6: al guardar, se pide protección de datos (una vez) y se avisa si el proyecto es grande */
 {const _sp=saveProject,avisados=new Set();saveProject=async function(s){const r=await _sp(s);try{if(!ALMAC.pedido)pedirPersistencia().then(avisoPersistencia);
  if(CURRENT&&CURRENT.id&&!avisados.has(CURRENT.id)){const t=await tamanoProyecto();if(t>TAM_AVISO){avisados.add(CURRENT.id);toast(`Proyecto grande (${tamTxt(t)}). Haz una copia de seguridad y vigila el espacio del dispositivo.`)}}}catch(e){}return r}}
-if(window.__mk)Object.assign(window.__mk,{mezclaOffline,exportarMp4,exportarMidi,compartirODescargar,marcaTexto,primingAAC,aplicarArt,artEfectiva,marcaArt,artIncompatible,pintarArtPicker,crearCapa,aplicarPreset,quitarPreset,hojaPresets,avisoRango,transportarAlRango,abOriginal,notasFuera,PRESETS_BASE,groupPanel:()=>groupPanel(),selSet:()=>selSet,bibliotecaInstrumentos,mixUI:()=>mixUI(),aplicarSolo,sonando,setReverbCompartida:v=>{REVERB_COMPARTIDA=!!v},crearPista,duplicarPista,eliminarPista,renombrarPista,cambiarInstrumento,colorPista,nombrePista,instDe,menuPista,exportarMidiPistas:()=>exportarMidi(),kitAbrir,kitLeer,piezaSintetica,verificarMp4,sincroniaArchivo,guardarVideo,listaVideos,pedirPersistencia,ALMAC,tamanoProyecto,escenaApp:(...a)=>escenaApp(...a)});if(window.__mk)Object.defineProperty(window.__mk,"origBuf",{get:()=>origBuf});if(window.__mk)Object.defineProperty(window.__mk,"PISTAS",{get:()=>PISTAS});
+if(window.__mk)Object.assign(window.__mk,{mezclaOffline,exportarMp4,exportarMidi,compartirODescargar,marcaTexto,primingAAC,bancoEjecutar,bancoTexto,BANCO,descartadas,recuperarDescartada,volverAlOriginal,hojaTranscripcion,limpiarConOriginal,bpInfer:(...a)=>bpInfer(...a),bpNotes:(...a)=>bpNotes(...a),a22050:(...a)=>a22050(...a),decodificar:(...a)=>decodificar(...a),mkClean:(...a)=>mkClean(...a),aplicarArt,artEfectiva,marcaArt,artIncompatible,pintarArtPicker,crearCapa,aplicarPreset,quitarPreset,hojaPresets,avisoRango,transportarAlRango,abOriginal,notasFuera,PRESETS_BASE,groupPanel:()=>groupPanel(),selSet:()=>selSet,bibliotecaInstrumentos,mixUI:()=>mixUI(),aplicarSolo,sonando,setReverbCompartida:v=>{REVERB_COMPARTIDA=!!v},crearPista,duplicarPista,eliminarPista,renombrarPista,cambiarInstrumento,colorPista,nombrePista,instDe,menuPista,exportarMidiPistas:()=>exportarMidi(),kitAbrir,kitLeer,piezaSintetica,verificarMp4,sincroniaArchivo,guardarVideo,listaVideos,pedirPersistencia,ALMAC,tamanoProyecto,escenaApp:(...a)=>escenaApp(...a)});if(window.__mk)Object.defineProperty(window.__mk,"origBuf",{get:()=>origBuf});if(window.__mk)Object.defineProperty(window.__mk,"PISTAS",{get:()=>PISTAS});if(window.__mk)Object.defineProperty(window.__mk,"TRANSCRIPCIONES",{get:()=>TRANSCRIPCIONES,set:v=>{TRANSCRIPCIONES=v;CACHE_DESC=null}});
 
 qSync();
 syncVisual();
