@@ -1817,6 +1817,128 @@ self.onmessage=async e=>{
   MK.Ritmo = { objetivos, casilla, resumen };
   if (typeof module !== 'undefined') module.exports = MK.Ritmo;
 })();
+
+/* ==== nucleo/revision.js ==== */
+/* Mont Keys · Revisión inteligente de la transcripción (Fase 3 · T5).
+   Busca notas que PODRÍAN estar mal y explica por qué con palabras sencillas. No cambia nada: solo sugiere.
+   Principios:
+   - Ninguna nota se marca solo por ser suave: la intensidad únicamente refuerza otras pistas (armónico, aislamiento, confianza).
+   - Cada sospecha trae una puntuación (0–1), un motivo, la nota relacionada (contexto) y una acción sugerida.
+   - Los casos musicales legítimos (octavas tocadas, notas repetidas a tempo, pasajes suaves, adornos) rebajan la puntuación.
+   Entrada:
+     notas: [{id, s, e, p, v, conf?, amp?, pista?}]   (conf/amp: del modelo, si se conocen)
+     descartadas: [{clave, s, e, p, v, conf, regla}] (notas del modelo que la limpieza no conservó)
+   Salida: [{id|clave, tipo, puntuacion, titulo, motivo, rel?, accion, delta?}] ordenadas por tiempo.
+   Sin dependencias: Node (pruebas) y navegador. */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis, MK = G.MK = G.MK || {};
+  const NOMBRES = ['Do', 'Do♯', 'Re', 'Re♯', 'Mi', 'Fa', 'Fa♯', 'Sol', 'Sol♯', 'La', 'La♯', 'Si'];
+  const nombre = p => NOMBRES[p % 12] + (Math.floor(p / 12) - 1);
+  const ms = x => Math.round(x * 1000);
+
+  const TIPOS = {
+    octava: { titulo: 'Posible octava falsa', accion: 'eliminar' },
+    registro: { titulo: 'Posible octava equivocada', accion: 'octava' },
+    eco: { titulo: 'Posible eco o resonancia del pedal', accion: 'eliminar' },
+    partida: { titulo: 'Posible nota repetida por error', accion: 'unir' },
+    aislada: { titulo: 'Nota aislada y muy corta', accion: 'eliminar' },
+    duracion: { titulo: 'Duración sospechosa', accion: 'editar' },
+    confianza: { titulo: 'La app no está segura de esta nota', accion: 'revisar' },
+    descartada: { titulo: 'Nota descartada que podría ser correcta', accion: 'recuperar' }
+  };
+  const OPC = { umbral: .5, simult: .06, ventana: 1.0 };
+
+  /* ¿la nota es un armónico de otra más fuerte que empieza a la vez? (+12, +19, +24, +28 semitonos) */
+  const ARMONICOS = [12, 19, 24, 28, 31];
+
+  function analizar(notas, descartadas, o) {
+    o = { ...OPC, ...(o || {}) };
+    const ns = notas.map(n => ({ ...n, d: n.e - n.s, a: n.amp != null ? n.amp : (n.v || 64) / 127 })).sort((x, y) => x.s - y.s || x.p - y.p);
+    const out = [];
+    const cerca = (n, w) => ns.filter(m => m !== n && Math.abs(m.s - n.s) <= w);
+    // octavas tocadas de verdad: pares simultáneos a 12 semitonos con intensidad parecida (si hay varios, es el estilo de la pieza)
+    let octavasReales = 0;
+    for (const n of ns) for (const m of cerca(n, o.simult)) if (m.p - n.p === 12 && m.a > n.a * .85 && m.a < n.a * 1.18 && (m.conf == null || m.conf >= .8)) octavasReales++;
+
+    for (const n of ns) {
+      const sim = cerca(n, o.simult), vec = cerca(n, o.ventana);
+      const conf = n.conf != null ? n.conf : .8;
+      let mejor = null;
+      const prop = (tipo, punt, motivo, extra) => { punt = Math.max(0, Math.min(1, punt)); if (!mejor || punt > mejor.puntuacion) mejor = { id: n.id, tipo, puntuacion: +punt.toFixed(2), titulo: TIPOS[tipo].titulo, motivo, accion: TIPOS[tipo].accion, s: n.s, p: n.p, ...(extra || {}) }; };
+
+      // 1. octava falsa: suena a la vez que una nota más grave y más fuerte de la que es armónico
+      for (const m of sim) {
+        const dp = n.p - m.p; if (!ARMONICOS.includes(dp)) continue;
+        const ratio = n.a / Math.max(.01, m.a);
+        if (ratio > .85) continue;                                   // igual de fuerte: probablemente tocada
+        let punt = .3 + (.85 - ratio) * 1.3 + (conf < .75 ? (.75 - conf) * 1.5 : -(conf - .75) * .6);
+        if (dp === 12 && octavasReales >= 3) punt -= .25;           // la pieza usa octavas: más prudente
+        if (sim.length >= 3) punt -= .2;                             // acorde lleno: las notas del acorde suelen ser armónicos legítimos
+        const nombreInt = dp === 12 ? 'una octava' : dp === 24 ? 'dos octavas' : dp === 19 ? 'una octava y una quinta' : `${dp} semitonos`;
+        prop('octava', punt, `Empieza a la vez que ${nombre(m.p)}, ${nombreInt} más abajo y más fuerte. En el piano, esa nota grave hace vibrar también ${nombre(n.p)}, y la app puede haber oído ese armónico como una nota tocada.`, { rel: m.id });
+      }
+      // 2. octava equivocada: lejos de todo lo que suena alrededor, pero cabría a una octava de distancia
+      const firmes = vec.filter(m => (m.conf == null ? .8 : m.conf) >= .75);   // otras notas dudosas no cuentan como «compañía»
+      if (firmes.length >= 2 && conf < .8) {
+        const dist = q => Math.min(...firmes.map(m => Math.abs(m.p - q)));
+        const d0 = dist(n.p);
+        if (d0 >= 13) {
+          const arriba = dist(n.p + 12), abajo = dist(n.p - 12), mejorD = Math.min(arriba, abajo), delta = arriba <= abajo ? 12 : -12;
+          const solaEnRegistro = !firmes.some(m => Math.abs(m.p - n.p) <= 12);
+          if (solaEnRegistro) {
+            let punt = .3 + Math.min(.3, (d0 - 12) * .02) + (conf < .75 ? (.75 - conf) * 1.2 : 0) + (n.d < .2 ? .1 : 0);
+            if (mejorD <= 5) prop('registro', punt, `Está sola en su zona del teclado: la nota más cercana que suena alrededor está a ${d0} semitonos. Una octava ${delta > 0 ? 'más arriba' : 'más abajo'} encajaría con lo que tocas.`, { delta });
+            else prop('aislada', punt - .05, `Está sola en su zona del teclado: la nota más cercana que suena alrededor está a ${d0} semitonos. Puede ser un ruido o un resto de otra nota.`);
+          }
+        }
+      }
+      // 3. eco / resonancia: la misma tecla vuelve justo al apagarse la anterior, más suave y sin el ritmo de la pieza
+      const prev = ns.filter(m => m.p === n.p && m.s < n.s - .02 && n.s - m.s < 2.5).pop();
+      if (prev) {
+        const hueco = n.s - prev.e, ioi = n.s - prev.s, ratio = n.a / Math.max(.01, prev.a);
+        if (hueco < .12 && ioi >= .25) {
+          // nota partida: continúa a la anterior casi sin hueco, con poca confianza en el nuevo ataque
+          if (conf < .7 && ratio > .7) prop('partida', .45 + (.7 - conf) * 1.6 + (prev.d > .8 ? .1 : 0), `Empieza justo cuando termina otra ${nombre(n.p)} y la app no está segura de que hubiera un ataque nuevo. Quizá es una sola nota larga que se cortó en dos.`, { rel: prev.id });
+          else if (ratio < .7) prop('eco', .35 + (.7 - ratio) * .7 + (conf < .75 ? (.75 - conf) : 0), `Aparece justo al apagarse otra ${nombre(n.p)}, y suena más débil. Puede ser la resonancia de la cuerda o del pedal y no una tecla tocada.`, { rel: prev.id });
+        }
+        if (ioi < .1) prop('partida', .7, `Hay otra ${nombre(n.p)} ${ms(ioi)} ms antes: es casi imposible tocar la misma tecla dos veces tan rápido. Probablemente es la misma nota detectada dos veces.`, { rel: prev.id });
+      }
+      // 4. aislada y muy corta (no forma parte de un pasaje rápido ni de un adorno)
+      if (n.d < .1) {
+        const vecCorto = cerca(n, .5).filter(m => Math.abs(m.p - n.p) <= 7);
+        const pasaje = vecCorto.filter(m => m.d < .2).length >= 2;
+        if (!pasaje && vecCorto.length === 0) prop('aislada', .45 + (conf < .7 ? (.7 - conf) * 1.5 : 0) + (n.d < .07 ? .1 : 0), `Dura solo ${ms(n.d)} ms y no hay ninguna nota cerca, ni en el tiempo ni en el teclado. Puede ser un golpe, un ruido o un resto de otra nota.`);
+      }
+      // 5. duración sospechosa: recortada al máximo de la limpieza
+      if (n.d >= 2.49) prop('duracion', .5, `Dura ${n.d.toFixed(1)} s, el máximo que admite la limpieza: quizá la tocaste más larga (pedal) o se alargó por la resonancia.`);
+      // 6. baja confianza del modelo (sin otra explicación)
+      if (conf < .6) prop('confianza', .3 + (.6 - conf) * 2.5, `La app no está segura de haber oído ${nombre(n.p)} aquí (confianza ${Math.round(conf * 100)} %). Escúchala o mírala en el espectrograma antes de decidir.`);
+
+      if (mejor && mejor.puntuacion >= o.umbral) out.push(mejor);
+    }
+
+    // 7. descartadas que podrían ser correctas: el modelo estaba seguro y no es armónico ni eco de otra nota
+    for (const q of (descartadas || [])) {
+      const conf = q.conf != null ? q.conf : .5, a = q.amp != null ? q.amp : (q.v || 0) / 127;
+      if (ns.some(m => m.p === q.p && Math.abs(m.s - q.s) < .08)) continue;                        // ya hay una nota igual
+      const arm = ns.some(m => ARMONICOS.includes(q.p - m.p) && Math.abs(m.s - q.s) < o.simult && m.a > a); if (arm) continue;
+      const ecoDe = ns.some(m => m.p === q.p && q.s > m.s && q.s - m.e < .4 && q.s - m.s < 2.5); if (ecoDe && q.regla === 'eco') continue;
+      const vecinas = ns.filter(m => Math.abs(m.s - q.s) < 1 && Math.abs(m.p - q.p) <= 9).length;
+      let punt = (conf - .7) * 2 + (vecinas ? .25 : 0) + (q.regla === 'intensidad' ? .05 : 0);
+      if (punt >= o.umbral) out.push({ clave: q.clave, tipo: 'descartada', puntuacion: +Math.min(1, punt).toFixed(2), titulo: TIPOS.descartada.titulo, accion: 'recuperar', s: q.s, p: q.p,
+        motivo: `La app oyó ${nombre(q.p)} con bastante seguridad (${Math.round(conf * 100)} %), pero la limpieza la quitó ${q.regla === 'intensidad' ? 'por sonar muy suave' : q.regla === 'eco' ? 'por parecer un eco' : 'al unirla con otra'}. Si la tocaste, puedes recuperarla.` });
+    }
+    return out.sort((x, y) => x.s - y.s);
+  }
+
+  /* casos parecidos a una sospecha (mismo tipo, misma relación de altura si la hay) */
+  function parecidos(lista, ref) {
+    return lista.filter(x => x !== ref && x.tipo === ref.tipo && (ref.delta == null || x.delta === ref.delta));
+  }
+
+  MK.Revision = { analizar, parecidos, TIPOS, nombre };
+  if (typeof module !== 'undefined') module.exports = MK.Revision;
+})();
 </script><script>
 (()=>{
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
@@ -1910,6 +2032,8 @@ function render(g,W,H,o){
    for(const q of SL){if(q.e<t-.5||q.s>t+LOOK)continue;const k=L.map[q.p];if(!k)continue;const yb=hit-(q.s-t)*pps,yt=hit-(q.e-t)*pps,y0=Math.max(yt,-10),y1=Math.min(yb,hit);
     if(y1-y0>=1){g.setLineDash([3*d,2*d]);rr(g,k.x+k.w*.06,y0,k.w*.88,y1-y0,k.w*.3);g.fill();g.stroke()}
     const n=NB.get(q.id);if(n){const yn=hit-(n.s-t)*pps;if(Math.abs(yn-yb)>2*d&&Math.min(yn,yb)<hit){g.setLineDash([]);const cx=k.x+k.w/2;g.beginPath();g.moveTo(cx,Math.min(yb,hit));g.lineTo(cx,Math.min(yn,hit));g.stroke();g.beginPath();g.arc(cx,Math.min(yb,hit),1.8*d,0,7);g.fillStyle='rgba(120,210,255,.9)';g.fill();g.fillStyle='rgba(120,210,255,.18)'}}}g.restore()}}
+  if(o.edit&&typeof revMarcas==='function'){const RM=revMarcas();if(RM.length){const d=devicePixelRatio||1;g.save();for(const q of RM){if(q.e<t-.2||q.s>t+LOOK)continue;const k=L.map[q.p];if(!k)continue;const yb=hit-(q.s-t)*pps,yt=hit-(q.e-t)*pps,y0=Math.max(yt,-10),y1=Math.min(yb,hit+4);if(y1-y0<1)continue;
+    g.lineWidth=(q.k==='act'?2.6:q.k==='rel'?2:1.2)*d;g.strokeStyle=q.k==='act'?'#f2c14e':q.k==='rel'?'#78d2ff':'rgba(242,193,78,.55)';g.setLineDash(q.k==='otra'||q.fantasma?[4*d,3*d]:[]);rr(g,k.x-2*d,y0-2*d,k.w+4*d,y1-y0+4*d,k.w*.35);g.stroke()}g.restore()}}
   const hl=g.createLinearGradient(0,hit-6,0,hit);hl.addColorStop(0,'rgba(255,255,255,0)');hl.addColorStop(1,'rgba(255,255,255,.18)');g.fillStyle=hl;g.fillRect(0,hit-6,W,6);
   // ripples & sparks
   if(o.fxLive){
@@ -4758,7 +4882,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.10.3';
+const MK_VERSION='2026.12.10.4';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
@@ -5051,6 +5175,245 @@ const _openExampleT4=openExample;openExample=async function(){if(T4_LISTO&&AJ.pr
 const _groupPanelT4=groupPanel;groupPanel=function(){_groupPanelT4();if(T4_LISTO&&!AJ.prev)ajSync()};
 const _trackBarT4=trackBar;trackBar=function(){_trackBarT4();if(T4_LISTO&&!AJ.prev)ajSync()};
 T4_LISTO=true;ajSync();
+
+
+/* ================= T5 · REVISIÓN INTELIGENTE =================
+   1. Identificadores permanentes (n.uid): cada nota conserva su identidad al guardar, abrir, editar, copiar o mover.
+      Se guardan en d.notaIds = [[uid, altura, inicio en ms]] y se comprueban al abrir (altura + inicio), así que
+      un archivo editado por una versión anterior nunca asocia datos a la nota equivocada: si no coincide, la nota recibe un uid nuevo.
+      Una copia (pegar, capa, duplicar) recibe un uid nuevo y pierde las decisiones de revisión de la original;
+      si además está en otro instante, pierde también el «original» del ajuste rítmico (no tendría sentido devolverla allí).
+      Mover una nota a mano hace que esa posición sea la nueva interpretación de esa nota.
+   2. Revisión: MK.Revision analiza las notas que vienen de una transcripción (con la confianza del modelo) y las descartadas.
+      Primero se ve la pieza; un aviso discreto dice cuántas notas conviene revisar; la revisión guiada es opcional.
+      Nada se borra de la transcripción original: las notas quitadas se guardan en d.revision.quitadas y se pueden recuperar. */
+var T5_LISTO=false;let UIDN=0;
+function uidNuevo(){return (Date.now()%2176782336).toString(36)+(UIDN++).toString(36)+Math.random().toString(36).slice(2,5)}
+function asegurarUids(){const vistos=new Map();
+  for(const n of notes){
+    if(n._man){delete n._man;if(n.os!=null){delete n.os;delete n.oe}}            // movida a mano: su posición actual es la interpretación
+    if(n.uid&&vistos.has(n.uid)){const o=vistos.get(n.uid);n.uid=uidNuevo();delete n.rv;if(n.os!=null&&Math.abs(n.s-o.s)>.002){delete n.os;delete n.oe}}
+    else if(!n.uid)n.uid=uidNuevo();
+    vistos.set(n.uid,n)}}
+/* arrastre en el editor: se marca antes de que el editor suelte la nota (captura en window, antes que document) */
+window.addEventListener('pointerup',()=>{try{if(typeof drag2!=='undefined'&&drag2&&drag2.moved){drag2.n._man=true;if(typeof selSet!=='undefined'&&selSet.size>1&&selSet.has(drag2.n.id))notes.forEach(n=>{if(selSet.has(n.id))n._man=true})}
+  if(typeof drag!=='undefined'&&drag&&drag.moved&&drag.n)drag.n._man=true}catch(e){}},true);
+
+/* --- estado de la revisión --- */
+var REV_IDS=new Set(),REVV=null;
+const REV={S:[],lista:[],i:0,activa:false,quitadas:[],ign:new Set(),firma:'',analizando:false,par:null};
+function revEstado(){return {q:REV.quitadas,ign:[...REV.ign],rec:TRANSCRIPCIONES.map(t=>(t.recuperadas||[]).slice())}}
+function revRestaurar(o){REV.quitadas=o.q||[];REV.ign=new Set(o.ign||[]);(o.rec||[]).forEach((r,k)=>{if(TRANSCRIPCIONES[k])TRANSCRIPCIONES[k].recuperadas=r});CACHE_DESC=null}
+/* deshacer: cada instantánea guarda también las decisiones que no viven en las notas */
+pushUndo=function(){undo.push(JSON.stringify({__t5:1,notes,rev:revEstado()}));if(undo.length>40)undo.shift();$('#tUndo').disabled=false};
+$('#tUndo').onclick=()=>{const s=undo.pop();if(s){const o=JSON.parse(s);if(o&&o.__t5){notes=o.notes;revRestaurar(o.rev)}else notes=o;sel=null;stats();revTrasCambio(true)}$('#tUndo').disabled=!undo.length};
+
+/* confianza del modelo para cada nota (si viene de una transcripción guardada) */
+function revConfianzas(){const idx=new Map();
+  TRANSCRIPCIONES.forEach(tr=>{const dz=tr.desplazamiento||0,k0=tr.pista||'piano';for(const a of (tr.notas||[])){const key=k0+'|'+a[2];if(!idx.has(key))idx.set(key,[]);idx.get(key).push({s:a[0]+dz,amp:a[3],conf:a[4]})}});
+  return n=>{const L=idx.get((n.inst||'piano')+'|'+n.p);if(!L)return null;const t=n.os!=null?n.os:n.s;let m=null,d=.035;for(const r of L){const x=Math.abs(r.s-t);if(x<d){d=x;m=r}}return m}}
+function revAnalizar(){
+  if(typeof MK==='undefined'||!MK.Revision){REV.S=[];return}
+  const cf=revConfianzas(),ns=notes.map(n=>{const r=cf(n);return {id:n.id,s:n.s,e:n.e,p:n.p,v:n.v,amp:r?r.amp:null,conf:r?r.conf:null,soloContexto:!r,pista:n.inst||'piano'}});
+  const desc=(typeof descartadas==='function'?descartadas():[]).filter(q=>!REV.ign.has(q.ti+':'+q.i)&&!notes.some(n=>n.p===q.p&&Math.abs(n.s-q.s)<.04)).map(q=>({clave:q.ti+':'+q.i,q,s:q.s,e:q.e,p:q.p,v:q.v,amp:q.v/127,conf:q.conf,regla:q.regla}));
+  // cada pista por separado (una capa copiada del piano no es un «eco» ni una «octava falsa» del piano);
+  // solo se señalan notas que vienen de una transcripción: lo compuesto a mano no se pone en duda
+  const porPista=new Map();ns.forEach(n=>{if(!porPista.has(n.pista))porPista.set(n.pista,{ns:[],ds:[]});porPista.get(n.pista).ns.push(n)});
+  desc.forEach(d=>{const k=(d.q&&d.q.pista)||'piano';if(!porPista.has(k))porPista.set(k,{ns:[],ds:[]});porPista.get(k).ds.push(d)});
+  const conDatos=new Set(ns.filter(n=>!n.soloContexto).map(n=>n.id));
+  const S=[];porPista.forEach(G=>{if(!G.ds.length&&!G.ns.some(n=>conDatos.has(n.id)))return;for(const x of MK.Revision.analizar(G.ns,G.ds))if(x.id==null||conDatos.has(x.id))S.push(x)});
+  // decisiones ya tomadas: «conservar» vale mientras la nota no cambie; «más tarde» va al final
+  const byId=new Map(notes.map(n=>[n.id,n]));
+  const out=[];for(const x of S){if(x.id!=null){const n=byId.get(x.id);if(!n)continue;const r=n.rv;if(r&&r.d==='ok'&&r.p===n.p&&Math.abs(r.s-n.s)<.002)continue;x.luego=!!(r&&r.d==='luego'&&r.p===n.p)}else{x.q=desc.find(d=>d.clave===x.clave).q;x.luego=REV.ign.has(x.clave+'#luego')}out.push(x)}
+  // notas marcadas como dudosas (por ti o por una versión anterior)
+  for(const n of notes)if(n.doubt&&!out.some(x=>x.id===n.id)&&!(n.rv&&n.rv.d==='ok'&&n.rv.p===n.p&&Math.abs(n.rv.s-n.s)<.002))out.push({id:n.id,tipo:'marcada',puntuacion:.5,titulo:'Marcada para revisar',motivo:'La marcaste como dudosa (o lo hizo una versión anterior de la app). Mírala o escúchala y decide.',accion:'revisar',s:n.s,p:n.p,luego:!!(n.rv&&n.rv.d==='luego')});
+  const grupo=x=>(x.luego?2:0)+(x.tipo==='marcada'?1:0);REV.S=out.sort((a,b)=>(grupo(a)-grupo(b))||(a.s-b.s));REV_IDS=new Set(REV.S.filter(x=>x.id!=null).map(x=>x.id))}
+/* marcas en el Synthesia: la nota que se revisa (amarillo), la relacionada (celeste) y, discretas, las demás por revisar */
+function revMarcas(){if(!REV.S.length)return [];const out=[],byId=new Map(notes.map(n=>[n.id,n])),x=REV.activa?REVV:null;
+  if(x){if(x.id!=null){const n=byId.get(x.id);if(n)out.push({s:n.s,e:n.e,p:n.p,k:'act'})}else if(x.q)out.push({s:x.q.s,e:x.q.e,p:x.q.p,k:'act',fantasma:true});if(x.rel!=null){const r=byId.get(x.rel);if(r)out.push({s:r.s,e:r.e,p:r.p,k:'rel'})}}
+  if(REV.activa)for(const y of REV.S){if(y===x||y.luego)continue;const n=y.id!=null?byId.get(y.id):null;if(n)out.push({s:n.s,e:n.e,p:n.p,k:'otra'});else if(y.q)out.push({s:y.q.s,e:y.q.e,p:y.q.p,k:'otra',fantasma:true})}
+  return out}
+let revT=0;
+function revTrasCambio(ya){clearTimeout(revT);const f=()=>{const firma=noteSig()+'|'+REV.ign.size+'|'+TRANSCRIPCIONES.length+'|'+notes.reduce((a,n)=>a+(n.rv?n.rv.d.length+n.id%7:0)+(n.doubt?3:0),0);if(firma!==REV.firma){REV.firma=firma;revAnalizar()}revPill();if(REV.activa)revMostrar()};if(ya)f();else revT=setTimeout(f,350)}
+const _statsT5=stats;stats=function(){_statsT5();if(typeof T5_LISTO!=='undefined'&&T5_LISTO){asegurarUids();revTrasCambio()}};
+
+/* --- aviso discreto sobre el Synthesia --- */
+function revPill(){const p=$('#revPill');if(!p)return;const n=REV.S.length,sinDatos=notes.length&&!TRANSCRIPCIONES.length&&origBuf;
+  $('#nDoubt').textContent=n;
+  if(REV.activa||(!n&&!sinDatos)||!notes.length){p.hidden=true;return}
+  const nm=REV.S.filter(x=>x.tipo==='marcada').length,nd=n-nm;
+  p.hidden=false;p.innerHTML=n?`<span aria-hidden="true">◎</span> ${nd?`${nd} nota${nd===1?'':'s'} para revisar`:''}${nd&&nm?' · ':''}${nm?`${nm} marcada${nm===1?'':'s'}`:''}`:'<span aria-hidden="true">◎</span> Revisar la transcripción'}
+async function revTranscribirFondo(silencio){if(REV.analizando||!origBuf||TRANSCRIPCIONES.length)return false;REV.analizando=true;try{if(!silencio)toast('Analizando la grabación para revisar la transcripción…');
+  const x=await a22050(origBuf),out=await convertAudio(x);if(out&&out.original){TRANSCRIPCIONES.push(registroTranscripcion(out.original,{pista:'piano'}));CACHE_DESC=null}return true}catch(e){if(!silencio)toast('No se pudo analizar la grabación.');return false}finally{REV.analizando=false;REV.firma='';revTrasCambio(true)}}
+
+/* --- revisión guiada --- */
+function revAbrir(desde){if(!REV.S.length&&notes.length&&!TRANSCRIPCIONES.length&&origBuf){revTranscribirFondo().then(ok=>{if(ok){if(REV.S.length)revAbrir();else toast('No he encontrado notas que convenga revisar.')}});return}
+  if(!REV.S.length){toast('No hay notas que convenga revisar.');return}
+  const tb=$$('.seg button').find(b=>b.dataset.tab==='edit');if(tb&&st.tab!=='edit')tb.click();
+  REV.activa=true;REV.i=0;if(desde!=null){const k=REV.S.findIndex(x=>x.s>=desde-.01&&!x.luego);if(k>=0)REV.i=k}
+  $('#revBox').hidden=false;revPill();revMostrar();const sw=$('.stagewrap');if(sw)sw.scrollIntoView({block:'start',behavior:'smooth'})}
+function revCerrar(){REV.activa=false;REVV=null;REV.par=null;$('#revBox').hidden=true;revParar();revPill();if(REV.S.length===0)toast('Revisión terminada.')}
+const NOMBRE_ACC={eliminar:'Quitar',octava:'Cambiar de octava',unir:'Unir con la anterior',recuperar:'Recuperar',conservar:'Conservar'};
+function revActual(){if(REV.i>=REV.S.length)REV.i=Math.max(0,REV.S.length-1);return REV.S[REV.i]||null}
+function revNota(x){return x&&x.id!=null?notes.find(n=>n.id===x.id):null}
+function revMostrar(){const x=revActual();REVV=x;const box=$('#revBox');if(!box)return;
+  if(!x){box.querySelector('[data-r="tit"]').textContent='Todo revisado';box.querySelector('[data-r="mot"]').textContent='No quedan notas por revisar. Puedes cerrar la revisión.';box.querySelector('[data-r="acc"]').innerHTML='';box.querySelector('[data-r="pos"]').textContent='';revDibujar(null);revQuitadasUI();return}
+  const n=revNota(x),nom=MK.Revision.nombre(x.p);
+  box.querySelector('[data-r="pos"]').textContent=`${REV.i+1} de ${REV.S.length}`;
+  box.querySelector('[data-r="tit"]').innerHTML=`${esc(x.titulo)} <small>· ${nom} · ${x.s.toFixed(2)} s${x.luego?' · la dejaste para más tarde':''}</small>`;
+  const pct=Math.round(x.puntuacion*100);box.querySelector('[data-r="mot"]').innerHTML=`${esc(x.motivo)}<span class="revprob" title="Seguridad de la sugerencia">${pct>=75?'Bastante probable':pct>=60?'Probable':'Posible'}</span>`;
+  // acciones
+  const A=[];
+  if(x.tipo==='descartada'){A.push(['recuperar','Recuperar','cta'],['ignorar','No era una nota','ghost'])}
+  else{A.push(['conservar','Conservar','ghost'],['eliminar','Quitar','ghost']);
+    if(x.tipo==='partida'&&x.rel!=null)A.push(['unir','Unir con la anterior','ghost']);
+    A.push(['oct+','Octava ↑','ghost'],['oct-','Octava ↓','ghost'],['editar','Editar','ghost'])}
+  A.push(['luego','Más tarde','ghost']);
+  const sug=x.tipo==='descartada'?'recuperar':x.tipo==='registro'?(x.delta>0?'oct+':'oct-'):x.tipo==='partida'&&x.rel!=null?'unir':['octava','eco','aislada'].includes(x.tipo)?'eliminar':null;
+  const c=box.querySelector('[data-r="acc"]');c.innerHTML=A.map(([k,t,cl])=>`<button class="${k===sug?'cta':cl}" type="button" data-a="${k}">${t}${k===sug?' <small>(sugerido)</small>':''}</button>`).join('');
+  c.querySelectorAll('button').forEach(b=>b.onclick=()=>revAccion(b.dataset.a));
+  box.querySelector('[data-r="orig"]').disabled=!origBuf||(n&&n.inst&&n.inst!=='piano')||(x.q&&x.q.pista&&x.q.pista!=='piano');
+  // escenario: llevar la nota a la vista y seleccionarla
+  if(!st.playing){st.t=Math.max(0,x.s-1.2);lastT=st.t}
+  if(n){sel=n.id;if(typeof selPanel==='function')selPanel()}else sel=null;
+  revDibujar(x);revParecidosUI(null);revQuitadasUI()}
+function revSiguiente(){REV.firma='';revAnalizar();if(REV.i>=REV.S.length)REV.i=0;revPill();revMostrar()}
+function revAccion(a,x,enLote){x=x||revActual();if(!x)return;const n=revNota(x);
+  if(!enLote)pushUndo();
+  const firma=m=>({d:'ok',t:x.tipo,p:m.p,s:m.s});
+  if(a==='conservar'&&n){n.rv=firma(n);n.doubt=false}
+  else if(a==='luego'){if(n)n.rv={d:'luego',t:x.tipo,p:n.p,s:n.s};else REV.ign.add(x.clave+'#luego');if(!enLote){REV.i++;}}
+  else if(a==='eliminar'&&n){REV.quitadas.push({uid:n.uid,s:n.s,e:n.e,p:n.p,v:n.v,h:n.h,inst:n.inst||null,color:n.color||null,motivo:x.titulo,os:n.os,oe:n.oe});notes=notes.filter(m=>m!==n);if(sel===n.id)sel=null}
+  else if((a==='oct+'||a==='oct-')&&n){n.p=Math.max(21,Math.min(108,n.p+(a==='oct+'?12:-12)));n.doubt=false;n.rv=firma(n)}
+  else if(a==='unir'&&n){const r=notes.find(m=>m.id===x.rel);if(r){r.e=Math.max(r.e,n.e);REV.quitadas.push({uid:n.uid,s:n.s,e:n.e,p:n.p,v:n.v,h:n.h,inst:n.inst||null,color:n.color||null,motivo:'Unida con la anterior'});notes=notes.filter(m=>m!==n)}}
+  else if(a==='recuperar'&&x.q){recuperarDescartada(x.q);const m=notes[notes.length-1];if(m){m.doubt=false;m.uid=uidNuevo();m.rv=firma(m)}}
+  else if(a==='ignorar'){REV.ign.add(x.clave)}
+  else if(a==='editar'&&n){sel=n.id;if(typeof selPanel==='function')selPanel();const b=$('#selBox')||$$('#p-edit .box').find(e=>/Nota seleccionada/.test(e.textContent));if(b)b.scrollIntoView({block:'center',behavior:'smooth'});toast('Edita la nota (tecla, duración o posición) y vuelve a la revisión con ›.');return}
+  if(enLote)return;
+  CACHE_DESC=null;stats();revTrasCambio(true);if(typeof markDirtyAuto==='function')markDirtyAuto();
+  if(['conservar','eliminar','oct+','oct-','unir','recuperar','ignorar'].includes(a))revOfrecerParecidos(x,a)}
+/* casos parecidos: siempre con vista previa y confirmación */
+function revOfrecerParecidos(x,a){const igual=REV.S.filter(y=>y.tipo===x.tipo&&!y.luego&&(x.delta==null||y.delta===x.delta)&&(a!=='unir'||y.rel!=null));
+  if(!igual.length||a==='conservar'&&x.tipo==='marcada'){revParecidosUI(null);return}
+  revParecidosUI({a,tipo:x.tipo,titulo:x.titulo,lista:igual})}
+function revParecidosUI(P){REV.par=P;const c=$('#revBox [data-r="par"]');if(!c)return;if(!P){c.innerHTML='';c.hidden=true;return}c.hidden=false;
+  c.innerHTML=`<p style="margin:0 0 6px"><b>${P.lista.length} caso${P.lista.length===1?'':'s'} parecido${P.lista.length===1?'':'s'}</b> («${esc(P.titulo)}»). ¿Hacer lo mismo («${NOMBRE_ACC[P.a==='oct+'||P.a==='oct-'?'octava':P.a]||P.a}»)?</p>
+   <button class="ghost" type="button" data-p="ver" style="text-align:center">Ver cuáles son</button>`;
+  c.querySelector('[data-p="ver"]').onclick=()=>{selSet.clear();P.lista.forEach(y=>{if(y.id!=null)selSet.add(y.id)});if(!st.playing){st.t=Math.max(0,P.lista[0].s-1);lastT=st.t}
+    c.innerHTML=`<p style="margin:0 0 4px"><b>Vista previa:</b> están resaltadas en el Synthesia. Quita las que no quieras cambiar.</p>
+     <div class="revlist">${P.lista.map((y,k)=>`<label><input type="checkbox" checked data-k="${k}"> ${MK.Revision.nombre(y.p)} · ${y.s.toFixed(2)} s <button type="button" class="revver" data-v="${k}">ver</button></label>`).join('')}</div>
+     <div class="row-btns"><button class="cta" type="button" data-p="si" style="text-align:center">Aplicar a las marcadas</button><button class="ghost" type="button" data-p="no" style="text-align:center">Cancelar</button></div>`;
+    c.querySelectorAll('[data-v]').forEach(b=>b.onclick=e=>{e.preventDefault();const y=P.lista[+b.dataset.v];if(!st.playing){st.t=Math.max(0,y.s-1);lastT=st.t}});
+    c.querySelectorAll('input[type=checkbox]').forEach(i=>i.onchange=()=>{const y=P.lista[+i.dataset.k];if(y.id!=null){if(i.checked)selSet.add(y.id);else selSet.delete(y.id)}});
+    c.querySelector('[data-p="no"]').onclick=()=>{selSet.clear();revParecidosUI(null)};
+    c.querySelector('[data-p="si"]').onclick=()=>{const el=P.lista.filter((y,k)=>c.querySelector(`input[data-k="${k}"]`).checked);if(!el.length){revParecidosUI(null);return}
+      pushUndo();el.forEach(y=>revAccion(P.a,y,true));selSet.clear();CACHE_DESC=null;stats();revTrasCambio(true);if(typeof markDirtyAuto==='function')markDirtyAuto();revParecidosUI(null);
+      toast(`Hecho en ${el.length} nota${el.length===1?'':'s'}. «Deshacer» lo revierte todo de una vez.`)}};}
+/* notas quitadas en la revisión: siempre recuperables */
+function revQuitadasUI(){const d=$('#revBox [data-r="quit"]');if(!d)return;const Q=REV.quitadas;d.hidden=!Q.length;if(!Q.length)return;
+  d.innerHTML=`<summary class="hint" style="cursor:pointer;font-weight:600">Notas quitadas en la revisión (${Q.length})</summary><div class="revlist">${Q.map((q,k)=>`<div>${MK.Revision.nombre(q.p)} · ${q.s.toFixed(2)} s <small>(${esc(q.motivo||'')})</small> <button type="button" class="revver" data-q="${k}">Recuperar</button></div>`).join('')}</div>`;
+  d.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{const k=+b.dataset.q,q=REV.quitadas[k];if(!q)return;pushUndo();REV.quitadas.splice(k,1);
+    const m={id:Date.now()*10+Math.floor(Math.random()*9),uid:q.uid||uidNuevo(),s:q.s,e:q.e,p:q.p,v:q.v,h:q.h,doubt:false,marks:null,color:q.color||null,inst:q.inst||null};if(q.os!=null){m.os=q.os;m.oe=q.oe}m.rv={d:'ok',t:'recuperada',p:m.p,s:m.s};notes.push(m);
+    stats();revTrasCambio(true);if(typeof markDirtyAuto==='function')markDirtyAuto();toast('Nota recuperada.')})}
+
+/* --- espectrograma y forma de onda (para revisar sin depender del oído) --- */
+function fftR(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+  for(let len=2;len<=n;len<<=1){const a=-2*Math.PI/len,wr=Math.cos(a),wi=Math.sin(a);for(let i=0;i<n;i+=len){let cr=1,ci=0;for(let k=0;k<len/2;k++){const ur=re[i+k],ui=im[i+k],vr=re[i+k+len/2]*cr-im[i+k+len/2]*ci,vi=re[i+k+len/2]*ci+im[i+k+len/2]*cr;re[i+k]=ur+vr;im[i+k]=ui+vi;re[i+k+len/2]=ur-vr;im[i+k+len/2]=ui-vi;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t}}}}
+const ESPEC_CACHE=new Map();
+function espectro(buf,t0,t1,pLo,pHi){const k=[t0.toFixed(2),t1.toFixed(2),pLo,pHi].join('|');if(ESPEC_CACHE.has(k))return ESPEC_CACHE.get(k);
+  const sr=buf.sampleRate,x=buf.getChannelData(0),N=sr>32000?8192:4096,hop=Math.round(sr*.02),win=new Float32Array(N);for(let i=0;i<N;i++)win[i]=.5-.5*Math.cos(2*Math.PI*i/(N-1));
+  const cols=[],re=new Float64Array(N),im=new Float64Array(N),rows=pHi-pLo+1;
+  for(let c=Math.floor(t0*sr);c<t1*sr;c+=hop){const st0=c-N/2;for(let i=0;i<N;i++){const s=st0+i;re[i]=(s>=0&&s<x.length?x[s]:0)*win[i];im[i]=0}fftR(re,im);
+    const col=new Float32Array(rows);for(let r=0;r<rows;r++){const p=pLo+r,f=440*Math.pow(2,(p-69)/12),b0=Math.max(1,Math.floor(f*Math.pow(2,-1/24)*N/sr)),b1=Math.max(b0,Math.ceil(f*Math.pow(2,1/24)*N/sr));let e=0;for(let b=b0;b<=b1&&b<N/2;b++)e=Math.max(e,re[b]*re[b]+im[b]*im[b]);col[r]=10*Math.log10(e+1e-12)}cols.push(col)}
+  const res={cols,hop:hop/sr,t0};if(ESPEC_CACHE.size>12)ESPEC_CACHE.clear();ESPEC_CACHE.set(k,res);return res}
+let REV_CUR=null;
+function revDibujar(x){const cv=$('#revBox [data-r="spec"]');if(!cv)return;const d=devicePixelRatio||1,W=cv.clientWidth||300,H=170;cv.width=W*d;cv.height=H*d;const g=cv.getContext('2d');g.setTransform(d,0,0,d,0,0);g.fillStyle='#0b0e14';g.fillRect(0,0,W,H);
+  const ley=$('#revBox [data-r="ley"]');if(!x){if(ley)ley.textContent='';return}
+  const n=revNota(x),rel=x.rel!=null?notes.find(m=>m.id===x.rel):null,inst=n?(n.inst||'piano'):(x.q&&x.q.pista)||'piano';
+  const t0=Math.max(0,x.s-1),t1=x.s+1.8;let ps=[x.p];if(rel)ps.push(rel.p);const ctx=notes.filter(m=>m.e>t0&&m.s<t1&&(m.inst||'piano')===inst);ctx.forEach(m=>ps.push(m.p));
+  let pLo=Math.max(21,Math.min(...ps)-3),pHi=Math.min(108,Math.max(...ps)+3);if(pHi-pLo<24){const c=(pHi+pLo)>>1;pLo=Math.max(21,c-12);pHi=Math.min(108,pLo+24)}
+  const WV=30,top=WV+4,hh=H-top-14,rows=pHi-pLo+1,rh=hh/rows,X=t=>(t-t0)/(t1-t0)*W,Y=p=>top+(pHi-p)*rh;
+  const conAudio=origBuf&&inst==='piano';
+  if(conAudio){// forma de onda
+    const buf=origBuf,sr=buf.sampleRate,dat=buf.getChannelData(0);g.fillStyle='rgba(160,200,255,.55)';for(let px=0;px<W;px++){const a=Math.floor((t0+(px/W)*(t1-t0))*sr),b=Math.floor((t0+((px+1)/W)*(t1-t0))*sr);let mn=0,mx=0;for(let i=Math.max(0,a);i<Math.min(dat.length,b);i+=4){const v=dat[i];if(v<mn)mn=v;if(v>mx)mx=v}g.fillRect(px,WV/2-mx*WV*.9,1,Math.max(1,(mx-mn)*WV*.9))}
+    // espectrograma por teclas
+    const E=espectro(origBuf,t0,t1,pLo,pHi);let mx=-1e9;E.cols.forEach(c=>c.forEach(v=>{if(v>mx)mx=v}));const cw=W/E.cols.length+.6;
+    E.cols.forEach((c,i)=>{for(let r=0;r<rows;r++){const v=Math.max(0,Math.min(1,(c[r]-(mx-55))/55));if(v<.04)continue;const h=v*v;g.fillStyle=`rgb(${Math.round(255*Math.min(1,h*1.6))},${Math.round(200*h)},${Math.round(90*h+40*v)})`;g.fillRect(i*(W/E.cols.length),Y(pLo+r),cw,rh+.5)}})}
+  else{g.fillStyle='rgba(255,255,255,.5)';g.font='11px Inter,sans-serif';g.fillText('Esta pista no tiene grabación guardada: solo se ven las notas.',6,16)}
+  // teclas negras de fondo y nombres de las Do
+  for(let p=pLo;p<=pHi;p++){if([1,3,6,8,10].includes(p%12)){g.fillStyle='rgba(255,255,255,.035)';g.fillRect(0,Y(p),W,rh)}if(p%12===0){g.fillStyle='rgba(255,255,255,.45)';g.font='9px Inter,sans-serif';g.fillText('Do'+(p/12-1),2,Y(p)+rh-1)}}
+  // notas transcritas (contorno), la dudosa en amarillo y la relacionada en celeste
+  const caja=(m,col,lw,dash)=>{g.save();g.strokeStyle=col;g.lineWidth=lw;if(dash)g.setLineDash(dash);g.strokeRect(X(m.s),Y(m.p)+.5,Math.max(2,X(m.e)-X(m.s)),Math.max(2,rh-1));g.restore()};
+  ctx.forEach(m=>{if(m!==n&&m!==rel)caja(m,'rgba(255,255,255,.45)',1)});
+  if(rel)caja(rel,'#78d2ff',2);
+  if(n)caja(n,'#f2c14e',2.5);else caja({s:x.s,e:x.q?x.q.e:x.s+.3,p:x.p},'#f2c14e',2,[4,3]);
+  if(rel&&n){g.strokeStyle='rgba(120,210,255,.8)';g.lineWidth=1;g.setLineDash([2,2]);g.beginPath();g.moveTo(X(n.s)+1,Y(n.p)+rh);g.lineTo(X(rel.s)+1,Y(rel.p));g.stroke();g.setLineDash([])}
+  // escala de tiempo
+  g.fillStyle='rgba(255,255,255,.5)';g.font='9px Inter,sans-serif';for(let s=Math.ceil(t0*2)/2;s<t1;s+=.5){g.fillRect(X(s),H-12,1,4);g.fillText(s.toFixed(1)+' s',X(s)+2,H-3)}
+  REV_CUR={t0,t1,X,W,H};
+  if(ley)ley.innerHTML=conAudio?`<b>Cómo leerlo:</b> arriba, la forma de onda de tu grabación; abajo, la energía real en cada tecla (más brillo = más sonido). <span style="color:#f2c14e">Amarillo</span>: la nota que revisas${rel?'; <span style="color:#78d2ff">celeste</span>: la nota relacionada':''}. Si la nota amarilla no tiene brillo propio, o solo brilla a la vez que una nota más grave, probablemente no la tocaste.`:'<span style="color:#f2c14e">Amarillo</span>: la nota que revisas; blanco: las notas de alrededor.'}
+/* comparar escuchando: original y transcripción del mismo fragmento, con un cursor que avanza (también se ve) */
+let revSrc=null,revRAF=0,revFin=0,revPianoAntes=null;
+function revParar(){try{if(revSrc)revSrc.stop()}catch(e){}revSrc=null;cancelAnimationFrame(revRAF);clearTimeout(revFin);if(revPianoAntes){stopAll();st.piano=revPianoAntes;revPianoAntes=null;buildPianos();syncPedal()}else if(st.playing&&REV.sonando)stopAll();REV.sonando=false;if(REVV)revDibujar(REVV)}
+async function revEscuchar(modo){const x=revActual();if(!x)return;revParar();await ensureAudio();const t0=Math.max(0,x.s-1),dur=2.6;
+  if(modo==='orig'){if(!origBuf)return;const s=ac.createBufferSource();s.buffer=origBuf;s.connect(ac.destination);s.start(ac.currentTime+.03,t0,dur);revSrc=s}
+  else{if(st.piano==='orig'){revPianoAntes='orig';st.piano='cola';buildPianos();syncPedal()}st.t=t0;lastT=t0;REV.sonando=true;await play()}
+  const a0=performance.now();const anim=()=>{const t=t0+(performance.now()-a0)/1000;if(REV_CUR&&REVV){revDibujar(REVV);const g=$('#revBox [data-r="spec"]').getContext('2d');g.fillStyle=modo==='orig'?'#ffffff':'#5fd0a4';g.fillRect(REV_CUR.X(t),0,2,REV_CUR.H)}if(t<t0+dur)revRAF=requestAnimationFrame(anim)};anim();
+  revFin=setTimeout(revParar,dur*1000+60)}
+
+/* --- interfaz --- */
+(function(){
+  const css=document.createElement('style');css.textContent=`#revPill{position:absolute;left:8px;bottom:8px;z-index:3;border:1px solid rgba(242,193,78,.55);background:rgba(20,18,10,.78);color:#f2c14e;font:600 11px Inter,sans-serif;border-radius:999px;padding:5px 10px;backdrop-filter:blur(4px)}
+   .stagewrap{position:relative}.revbox{border-color:rgba(242,193,78,.45)!important}.revhead{display:flex;align-items:center;gap:6px}.revhead b{flex:1}.revhead button{background:none;border:1px solid var(--line,#333);color:inherit;border-radius:8px;min-width:30px;height:28px}
+   .revtit{margin:8px 0 2px;font-weight:700;font-size:14px}.revtit small{font-weight:500;color:var(--muted)}.revmot{margin:0 0 8px;font-size:13px;line-height:1.4}.revprob{display:inline-block;margin-left:6px;font:600 10px Inter,sans-serif;color:#f2c14e;border:1px solid rgba(242,193,78,.5);border-radius:6px;padding:0 5px}
+   .revacc{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.revacc button{flex:1 1 30%;min-height:36px;text-align:center;padding:6px 8px;font-size:12px}.revacc small{font-weight:500;opacity:.75}
+   .revspec{width:100%;height:170px;border-radius:8px;display:block}.revlist{display:flex;flex-direction:column;gap:4px;margin:4px 0 8px;font-size:12px;max-height:150px;overflow:auto}.revver{background:none;border:1px solid var(--line,#444);color:inherit;border-radius:6px;font-size:11px;padding:1px 6px;margin-left:4px}
+   .revpar{background:rgba(242,193,78,.07);border-radius:8px;padding:8px;margin:6px 0;font-size:12px}`;document.head.appendChild(css);
+  const sw=$('.stagewrap');if(sw){const b=document.createElement('button');b.type='button';b.id='revPill';b.hidden=true;b.onclick=()=>revAbrir(st.t);sw.appendChild(b)}
+  const pe=$('#p-edit');if(pe){const box=document.createElement('div');box.className='box revbox';box.id='revBox';box.hidden=true;
+    box.innerHTML=`<div class="revhead"><b>Revisión de la transcripción</b><span class="hint" data-r="pos" style="margin:0"></span><button type="button" data-r="ant" aria-label="Anterior">‹</button><button type="button" data-r="sig" aria-label="Siguiente">›</button><button type="button" data-r="cerrar" aria-label="Cerrar la revisión">✕</button></div>
+     <p class="revtit" data-r="tit"></p><p class="revmot" data-r="mot"></p>
+     <canvas class="revspec" data-r="spec"></canvas><p class="hint" data-r="ley" style="margin:4px 0 6px"></p>
+     <div class="row-btns"><button class="ghost" type="button" data-r="orig" style="text-align:center">▶ Grabación original</button><button class="ghost" type="button" data-r="trans" style="text-align:center">▶ Transcripción</button></div>
+     <div class="revacc" data-r="acc"></div><div class="revpar" data-r="par" hidden></div>
+     <div class="row-btns"><button class="ghost" type="button" data-r="undo" style="text-align:center">Deshacer</button></div>
+     <details data-r="quit" hidden></details>
+     <p class="hint" style="margin:6px 0 0">Nada se pierde: la transcripción original se guarda en el proyecto y lo que quites aquí se puede recuperar.</p>`;
+    pe.insertBefore(box,pe.firstChild);
+    const q=k=>box.querySelector(`[data-r="${k}"]`);
+    q('ant').onclick=()=>{REV.i=(REV.i-1+REV.S.length)%Math.max(1,REV.S.length);revMostrar()};q('sig').onclick=()=>{REV.firma='';revAnalizar();REV.i=(REV.i+1)%Math.max(1,REV.S.length);revMostrar()};
+    q('cerrar').onclick=revCerrar;q('orig').onclick=()=>revEscuchar('orig');q('trans').onclick=()=>revEscuchar('trans');q('undo').onclick=()=>{if(undo.length)$('#tUndo').onclick();else toast('No hay nada que deshacer.')};
+    window.addEventListener('resize',()=>{if(REV.activa&&REVV)revDibujar(REVV)})}
+  // «Dudosa» → «Revisar»: abre la revisión en la siguiente nota a partir de donde estás
+  const tn=$('#tNext');if(tn){tn.lastChild.textContent='Revisar';tn.onclick=()=>revAbrir(st.t)}
+  const st0=$('#nDoubt');if(st0&&st0.parentNode&&st0.parentNode.firstChild)st0.parentNode.firstChild.textContent='Por revisar ';
+})();
+/* guardar y abrir */
+const _projDocT5=projDoc;projDoc=function(extra){asegurarUids();const d=_projDocT5(extra);try{if(d&&Array.isArray(d.notas)&&d.notas.length===notes.length){
+  d.notaIds=notes.map((n,i)=>[n.uid,d.notas[i][2],Math.round(d.notas[i][0]*1000)]);
+  const dec={};notes.forEach(n=>{if(n.rv)dec[n.uid]=[n.rv.d,n.rv.t,n.rv.p,Math.round(n.rv.s*1000)]});
+  if(d.ajusteRitmico&&Array.isArray(d.ajusteRitmico.notas)){d.ajusteRitmico.uids=d.ajusteRitmico.notas.map(a=>{const n=notes[a[0]];return n?[n.uid,...a.slice(1)]:null}).filter(Boolean)}
+  if(Object.keys(dec).length||REV.quitadas.length||REV.ign.size)d.revision={v:1,dec,ign:[...REV.ign],quitadas:REV.quitadas.map(q=>[q.uid,+q.s.toFixed(3),+q.e.toFixed(3),q.p,q.v,q.h||null,q.inst||null,q.motivo||null,q.os!=null?+q.os.toFixed(4):null,q.oe!=null?+q.oe.toFixed(4):null])};else delete d.revision}}catch(e){}return d};
+const _openPieceT5=openPiece;openPiece=async function(p){if(REV.activa)revCerrar();REV.quitadas=[];REV.ign=new Set();REV.S=[];REV_IDS=new Set();REV.firma='';
+  await _openPieceT5(p);try{
+  // 1. identificadores: posición + comprobación de altura e inicio; si no coincide, se busca por huella; si no, uid nuevo
+  const ids=Array.isArray(p.notaIds)?p.notaIds:[],huella=new Map();ids.forEach(a=>{if(!Array.isArray(a))return;const k=a[1]+'|'+a[2];if(!huella.has(k))huella.set(k,[]);huella.get(k).push(a[0])});const usados=new Set();
+  notes.forEach((n,i)=>{const a=ids[i],sms=Math.round(n.s*1000);let u=null;if(a&&a[1]===n.p&&Math.abs(a[2]-sms)<=2&&!usados.has(a[0]))u=a[0];else{for(const d of [0,-1,1,-2,2]){const L=huella.get(n.p+'|'+(sms+d));if(L){const c=L.find(x=>!usados.has(x));if(c){u=c;break}}}}n.uid=u||uidNuevo();usados.add(n.uid)});
+  // 2. ajuste rítmico: si el archivo trae la copia por uid (guardada por T5 y no reescrita por una versión anterior), manda esa;
+  //    así una nota insertada o borrada en otra versión no desplaza los «originales» a la nota vecina
+  const A=p.ajusteRitmico,byU=new Map(notes.map(n=>[n.uid,n]));
+  if(A&&Array.isArray(A.uids)){notes.forEach(n=>{delete n.os;delete n.oe;delete n.pf});for(const [k,pp,os,oe,pf] of A.uids){const n=byU.get(k);if(!n||n.p!==pp)continue;if(os!=null&&oe!=null){n.os=os;n.oe=oe}if(typeof pf==='number')n.pf=pf}}
+  // 3. decisiones de revisión
+  const R=p.revision;if(R){for(const k in (R.dec||{})){const n=byU.get(k),a=R.dec[k];if(n&&a)n.rv={d:a[0],t:a[1],p:a[2],s:a[3]/1000}}REV.ign=new Set(R.ign||[]);REV.quitadas=(R.quitadas||[]).map(a=>({uid:a[0],s:a[1],e:a[2],p:a[3],v:a[4],h:a[5],inst:a[6],motivo:a[7],os:a[8],oe:a[9]}))}
+  }catch(e){console.warn('T5 abrir',e)}
+  if(typeof PCACHE!=='undefined')PCACHE=null;stats();revTrasCambio(true)};
+const _openExampleT5=openExample;openExample=async function(){if(REV.activa)revCerrar();REV.quitadas=[];REV.ign=new Set();REV.S=[];REV.firma='';await _openExampleT5();
+  notes.forEach(n=>{n.doubt=false});asegurarUids();stats();revTrasCambio(true)};
+$('#exPiece').onclick=openExample;
+/* una transcripción nueva ya no marca notas como dudosas solo por su intensidad: lo decide la revisión */
+const _limpiarT5=limpiarConOriginal;limpiarConOriginal=function(raw){const out=_limpiarT5(raw);try{if(Array.isArray(out))out.forEach(a=>{if(Array.isArray(a))a[5]=0})}catch(e){}return out};
+if(window.__mk)Object.assign(window.__mk,{REV,revAbrir,revCerrar,revAccion,revAnalizar,revMarcas,asegurarUids,revEscuchar,revParar,revTranscribirFondo,revDibujar,get REVV(){return REVV}});
+T5_LISTO=true;asegurarUids();revTrasCambio(true);
 
 if(window.__mk)Object.assign(window.__mk,{mezclaOffline,exportarMp4,exportarMidi,compartirODescargar,marcaTexto,primingAAC,bancoEjecutar,bancoTexto,BANCO,descartadas,recuperarDescartada,volverAlOriginal,hojaTranscripcion,limpiarConOriginal,bpInfer:(...a)=>bpInfer(...a),bpNotes:(...a)=>bpNotes(...a),a22050:(...a)=>a22050(...a),decodificar:(...a)=>decodificar(...a),mkClean:(...a)=>mkClean(...a),aplicarArt,artEfectiva,marcaArt,artIncompatible,pintarArtPicker,crearCapa,aplicarPreset,quitarPreset,hojaPresets,avisoRango,transportarAlRango,abOriginal,notasFuera,PRESETS_BASE,groupPanel:()=>groupPanel(),selSet:()=>selSet,bibliotecaInstrumentos,mixUI:()=>mixUI(),aplicarSolo,sonando,setReverbCompartida:v=>{REVERB_COMPARTIDA=!!v},crearPista,duplicarPista,eliminarPista,renombrarPista,cambiarInstrumento,colorPista,nombrePista,instDe,menuPista,exportarMidiPistas:()=>exportarMidi(),ajIniciar,ajVista,ajAplicar,ajCancelar,ajRestaurar,ajSiluetas,ajSubPartitura,ajNotas,AJ,ajSync,drawScore:()=>drawScore(),selSet:()=>selSet,cambiarPulso,recalcularPulso,mapaExport,anaPartitura,errorMapa,mapaBaseConst,estimarMapa,mapaParaGuardar,bpmLocal,computeGrid:()=>computeGrid(),kitAbrir,kitLeer,piezaSintetica,verificarMp4,sincroniaArchivo,guardarVideo,listaVideos,pedirPersistencia,ALMAC,tamanoProyecto,escenaApp:(...a)=>escenaApp(...a)});if(window.__mk)Object.defineProperty(window.__mk,"origBuf",{get:()=>origBuf});if(window.__mk)Object.defineProperty(window.__mk,"AJS",{get:()=>AJS});if(window.__mk)Object.defineProperty(window.__mk,"GRID",{get:()=>GRID});if(window.__mk)Object.defineProperty(window.__mk,"MAPA_RUBATO",{get:()=>MAPA_RUBATO});if(window.__mk)Object.defineProperty(window.__mk,"PISTAS",{get:()=>PISTAS});if(window.__mk)Object.defineProperty(window.__mk,"TRANSCRIPCIONES",{get:()=>TRANSCRIPCIONES,set:v=>{TRANSCRIPCIONES=v;CACHE_DESC=null}});
 
