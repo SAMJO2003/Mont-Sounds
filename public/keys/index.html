@@ -1268,9 +1268,34 @@ self.onmessage=async e=>{
     return unir([txt('MTrk'), u32(bytes.length), new Uint8Array(bytes)]);
   }
   /* pistas: [{nombre, instrumento, notas:[{s,e,p,v}]}] (tiempos en segundos) */
-  function midi(pistas, bpm, compas) {
+  /* T3: con mapa de tempo, las notas se colocan en su pulso real y el tempo cambia donde cambia la interpretación.
+     El MIDI empieza en el compás de la primera nota, así los compases coinciden con el editor y la partitura. */
+  function planMidi(notas, mapa, compas, PPQ) {
+    const T = MK.Tempo, c = compas || 4; PPQ = PPQ || 480;
+    const s0 = notas.length ? Math.min(...notas.map(n => n.s)) : 0, pIni = Math.floor(T.pulsoEn(mapa, s0) / c + 1e-9) * c;
+    const tick = s => Math.max(0, Math.round((T.pulsoEn(mapa, s) - pIni) * PPQ));
+    const tempos = [{ t: 0, bpm: T.bpmEn(mapa, pIni) }];
+    for (const k of T.cambiosDeTempo(mapa)) if (k.pulso > pIni) tempos.push({ t: Math.round((k.pulso - pIni) * PPQ), bpm: k.bpm });
+    return { tick, tempos, pIni, PPQ };
+  }
+  function midi(pistas, bpm, compas, mapa) {
+    if (mapa && MK.Tempo) return midiConMapa(pistas, compas, mapa);
     bpm = bpm > 0 ? bpm : 120; const PPQ = 480, tick = s => Math.max(0, Math.round(s * bpm / 60 * PPQ)), us = Math.round(60000000 / bpm);
     const cab = [{ t: 0, o: 0, b: [0xFF, 0x51, 0x03, (us >> 16) & 255, (us >> 8) & 255, us & 255] }, { t: 0, o: 0, b: [0xFF, 0x58, 0x04, compas || 4, 2, 24, 8] }];
+    const trozos = [pistaMidi(cab, 'Mont Keys')]; let canal = 0;
+    for (const P of pistas) {
+      if (!P.notas || !P.notas.length) continue; const ch = canal; canal++; if (canal === 9) canal++; if (canal > 15) canal = 0;
+      const ev = [{ t: 0, o: 0, b: [0xC0 | ch, GM[P.instrumento] != null ? GM[P.instrumento] : 0] }];
+      for (const n of P.notas) { const p = Math.max(0, Math.min(127, n.p | 0)), v = Math.max(1, Math.min(127, Math.round(n.v || 80))), a = tick(n.s), b = Math.max(a + 1, tick(n.e));
+        ev.push({ t: a, o: 2, b: [0x90 | ch, p, v] }, { t: b, o: 1, b: [0x80 | ch, p, 0] }); }
+      trozos.push(pistaMidi(ev, P.nombre || P.instrumento || 'Pista'));
+    }
+    return unir([txt('MThd'), u32(6), u16(1), u16(trozos.length), u16(PPQ), ...trozos]);
+  }
+  function midiConMapa(pistas, compas, mapa) {
+    const todas = pistas.flatMap(P => P.notas || []), pl = planMidi(todas, mapa, compas), PPQ = pl.PPQ, tick = pl.tick;
+    const cab = [{ t: 0, o: 0, b: [0xFF, 0x58, 0x04, compas || 4, 2, 24, 8] }];
+    for (const k of pl.tempos) { const us = Math.round(60000000 / k.bpm); cab.push({ t: k.t, o: 0, b: [0xFF, 0x51, 0x03, (us >> 16) & 255, (us >> 8) & 255, us & 255] }); }
     const trozos = [pistaMidi(cab, 'Mont Keys')]; let canal = 0;
     for (const P of pistas) {
       if (!P.notas || !P.notas.length) continue; const ch = canal; canal++; if (canal === 9) canal++; if (canal > 15) canal = 0;
@@ -1470,7 +1495,7 @@ self.onmessage=async e=>{
     cerrar() { try { this.dec && this.dec.state !== 'closed' && this.dec.close(); } catch (e) {} this.salida.forEach(f => { try { f.close(); } catch (e) {} }); this.salida = []; }
   }
 
-  MK.Exportar = { wav, midi, asc, Mp4, cajas, GM, unir, leerMp4, codecVideo, moovDeArchivo, LectorVideo };
+  MK.Exportar = { wav, midi, planMidi, asc, Mp4, cajas, GM, unir, leerMp4, codecVideo, moovDeArchivo, LectorVideo };
 })();
 
 /* ==== nucleo/evaluacion.js ==== */
@@ -1607,6 +1632,132 @@ self.onmessage=async e=>{
 
   MK.Limpieza = { PERFILES, perfil, aplicar, resumen, compactar, expandir };
   if (typeof module !== 'undefined') module.exports = MK.Limpieza;
+})();
+
+/* ==== nucleo/tempo.js ==== */
+/* Mont Keys · Mapa de tempo (Fase 3 · T3: sistema temporal unificado).
+   Un mapa de tempo es la lista de instantes (en segundos de la interpretación) de cada pulso.
+   El pulso 0 es el primer tiempo del compás 1; los pulsos negativos son la anacrusa.
+   Los tiempos originales de las notas nunca se modifican: el mapa solo dice dónde cae cada nota en el compás.
+   Lo usarán la rejilla del editor, la partitura, el MIDI, el futuro MusicXML y el ajuste rítmico (T4).
+   Sin dependencias: funciona en Node (pruebas) y en el navegador. */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis, MK = G.MK = G.MK || {};
+  const r3 = x => Math.round(x * 1000) / 1000;
+
+  /* Mapa constante (proyectos antiguos con `grid` y grabaciones con metrónomo).
+     Cubre [desde, hasta] con pulsos enteros a partir de t0; mismo resultado que la rejilla actual del editor. */
+  function constante(t0, bpm, desde, hasta, compas, origen) {
+    const bl = 60 / bpm, d = Math.min(desde == null ? t0 : desde, t0), h = Math.max(hasta == null ? t0 : hasta, t0 + bl);
+    const primero = Math.floor((d - t0) / bl), pulsos = [];
+    for (let b = primero; t0 + b * bl <= h + 1e-9; b++) pulsos.push(t0 + b * bl);
+    return { v: 1, origen: origen || 'constante', compas: compas || 4, primero, pulsos, t0, bpm };
+  }
+  const desdeGrid = (grid, desde, hasta, compas) => constante(grid.t0, grid.bpm, desde, hasta, compas, 'constante');
+  const desdeMetronomo = (bpm, t0, desde, hasta, compas) => constante(t0, bpm, desde, hasta, compas, 'metronomo');
+
+  /* Pulso (fraccionario) en el instante t: interpolación lineal entre pulsos; fuera del mapa, se prolonga con el último intervalo. */
+  function pulsoEn(m, t) {
+    const P = m.pulsos, n = P.length;
+    if (n < 2) return m.primero + (t - (P[0] || 0)) / (60 / (m.bpm || 100));
+    if (t <= P[0]) return m.primero + (t - P[0]) / (P[1] - P[0]);
+    if (t >= P[n - 1]) return m.primero + n - 1 + (t - P[n - 1]) / (P[n - 1] - P[n - 2]);
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const k = (lo + hi) >> 1; if (P[k] <= t) lo = k; else hi = k; }
+    return m.primero + lo + (t - P[lo]) / (P[hi] - P[lo]);
+  }
+  /* Instante del pulso b (inverso de pulsoEn). */
+  function tiempoDe(m, b) {
+    const P = m.pulsos, n = P.length, i = b - m.primero;
+    if (n < 2) return (P[0] || 0) + i * 60 / (m.bpm || 100);
+    if (i <= 0) return P[0] + i * (P[1] - P[0]);
+    if (i >= n - 1) return P[n - 1] + (i - n + 1) * (P[n - 1] - P[n - 2]);
+    const k = Math.floor(i); return P[k] + (i - k) * (P[k + 1] - P[k]);
+  }
+  /* Compás, tiempo y fracción del instante t (compás 1 = pulso 0). */
+  function posicion(m, t) {
+    const b = pulsoEn(m, t), c = m.compas || 4, f = Math.floor(b + 1e-9);
+    return { pulso: b, compas: Math.floor(f / c) + 1, tiempo: ((f % c) + c) % c + 1, fraccion: Math.max(0, b - f) };
+  }
+  /* Tempo local (BPM) alrededor del pulso b. */
+  function bpmEn(m, b) { const a = tiempoDe(m, Math.floor(b)), z = tiempoDe(m, Math.floor(b) + 1); return 60 / Math.max(1e-3, z - a); }
+  /* Amplía el mapa para cubrir hasta el instante t (con el último intervalo). */
+  function cubrir(m, desde, hasta) {
+    if (m.pulsos.length < 2) return m;
+    const P = m.pulsos.slice(); let primero = m.primero;
+    while (P[0] > desde) { P.unshift(P[0] - (P[1] - P[0])); primero--; }
+    while (P[P.length - 1] < hasta) { const n = P.length; P.push(P[n - 1] + (P[n - 1] - P[n - 2])); }
+    return Object.assign({}, m, { pulsos: P, primero });
+  }
+
+  /* Estimación con rubato: parte de un mapa constante y deja que el pulso siga a la interpretación.
+     En cada pulso busca un ataque cercano (±ventana del intervalo); si lo hay, el pulso se acerca a él
+     y el intervalo se actualiza suavemente. El intervalo nunca se aleja más de ±limite del tempo base.
+     inicios: instantes de los ataques (acordes agrupados o no). */
+  function estimarRubato(inicios, base, o) {
+    o = o || {}; const ventana = o.ventana || .3, atraccion = o.atraccion == null ? .85 : o.atraccion, inercia = o.inercia == null ? .5 : o.inercia, limite = o.limite || .35;
+    const on = [...inicios].sort((a, b) => a - b); if (on.length < 3) return Object.assign({}, base, { origen: base.origen });
+    const per0 = 60 / base.bpm, desde = on[0], hasta = on[on.length - 1];
+    const m0 = cubrir(base, desde - per0, hasta + per0 * 2);
+    const res = [], k0 = m0.pulsos.findIndex(t => t >= desde - per0 * .5);
+    let t = m0.pulsos[Math.max(0, k0)], per = per0, j = 0;
+    // pulsos antes del primero que se ajusta: iguales al mapa base
+    for (let i = 0; i < Math.max(0, k0); i++) res.push(m0.pulsos[i]);
+    while (t <= hasta + per * 2) {
+      while (j < on.length && on[j] < t - per * ventana) j++;
+      let mejor = null, dm = Infinity;
+      for (let q = j; q < on.length && on[q] <= t + per * ventana; q++) { const d = Math.abs(on[q] - t); if (d < dm) { dm = d; mejor = on[q]; } }
+      if (mejor != null) t = t + (mejor - t) * atraccion;
+      if (res.length) {
+        const prev = res[res.length - 1], obs = t - prev;
+        per = Math.min(per0 * (1 + limite), Math.max(per0 * (1 - limite), per * inercia + obs * (1 - inercia)));
+        if (t <= prev + per0 * .3) t = prev + per0 * .3;
+      }
+      res.push(t); t += per;
+    }
+    return { v: 1, origen: 'estimado', compas: base.compas, primero: m0.primero, pulsos: res, t0: base.t0, bpm: base.bpm };
+  }
+
+  /* Mapa desde las casillas rítmicas del análisis adaptativo (el que ya usaba la partitura):
+     on = [{t, slot}] ordenados, slot entero desde 0; sub = casillas por pulso. Cada pulso se interpola entre los ataques que lo rodean,
+     así el mapa sigue el rubato y los ataques vuelven a caer exactamente en su casilla. */
+  function desdeCasillas(on, sub, compas, gRef) {
+    if (!on || on.length < 2) return null;
+    const g0 = gRef || (on[1].t - on[0].t) / Math.max(1, on[1].slot - on[0].slot), L = on[on.length - 1];
+    const gIni = (on[1].t - on[0].t) / Math.max(1, on[1].slot - on[0].slot) || g0, n = on.length, gFin = (L.t - on[n - 2].t) / Math.max(1, L.slot - on[n - 2].slot) || g0;
+    const T = sl => { if (sl <= on[0].slot) return on[0].t + (sl - on[0].slot) * gIni; if (sl >= L.slot) return L.t + (sl - L.slot) * gFin;
+      let lo = 0, hi = n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (on[m].slot <= sl) lo = m; else hi = m; }
+      const a = on[lo], b = on[hi]; return a.t + (b.t - a.t) * (sl - a.slot) / ((b.slot - a.slot) || 1); };
+    const pulsos = []; for (let b = 0; b * sub <= L.slot + sub * (compas || 4) * 2; b++) pulsos.push(T(b * sub));
+    for (let i = 1; i < pulsos.length; i++) if (pulsos[i] <= pulsos[i - 1] + .05) pulsos[i] = pulsos[i - 1] + .05;
+    const d = pulsos.slice(1).map((x, i) => x - pulsos[i]).sort((x, y) => x - y);
+    return { v: 1, origen: 'estimado', compas: compas || 4, primero: 0, pulsos, t0: pulsos[0], bpm: Math.round(60 / d[d.length >> 1]) };
+  }
+
+  /* Cambios de tempo para el MIDI: [{pulso, bpm}], fusionando los que difieren < tolBpm. */
+  function cambiosDeTempo(m, tolBpm) {
+    tolBpm = tolBpm == null ? .5 : tolBpm; const P = m.pulsos, out = [];
+    if (P.length < 2) return [{ pulso: 0, bpm: m.bpm || 100 }];
+    for (let i = 0; i < P.length - 1; i++) {
+      const bpm = 60 / (P[i + 1] - P[i]), b = m.primero + i;
+      if (!out.length || Math.abs(out[out.length - 1].bpm - bpm) >= tolBpm) out.push({ pulso: b, bpm: Math.round(bpm * 100) / 100 });
+    }
+    return out;
+  }
+
+  /* Guardado compacto en el proyecto (campo `mapaTempo`). Constante: solo t0 y bpm. Estimado/manual: pulsos en ms. */
+  function compactar(m) {
+    if (m.origen === 'constante' || m.origen === 'metronomo') return { v: 1, o: m.origen, c: m.compas, t0: r3(m.t0), bpm: m.bpm };
+    return { v: 1, o: m.origen, c: m.compas, a: m.primero, t0: r3(m.t0), bpm: m.bpm, p: m.pulsos.map(x => Math.round(x * 1000)) };
+  }
+  function expandir(c, desde, hasta) {
+    if (!c) return null;
+    if (!c.p) return constante(c.t0, c.bpm, desde, hasta, c.c, c.o);
+    return { v: 1, origen: c.o, compas: c.c, primero: c.a, pulsos: c.p.map(x => x / 1000), t0: c.t0, bpm: c.bpm };
+  }
+
+  MK.Tempo = { desdeCasillas, constante, desdeGrid, desdeMetronomo, pulsoEn, tiempoDe, posicion, bpmEn, cubrir, estimarRubato, cambiosDeTempo, compactar, expandir };
+  if (typeof module !== 'undefined') module.exports = MK.Tempo;
 })();
 </script><script>
 (()=>{
@@ -2033,8 +2184,8 @@ function buildItems(){
   const per=st.meter*st.sub, res={R:[],L:[]};let maxSlot=0;
   for(const hand of ['R','L']){
     const evs=[];
-    for(const o of ana.on){const ids=o.ids.filter(id=>{const n=notes.find(x=>x.id===id);return n&&n.h===hand&&(st.focus?((n.inst||'piano')===st.focus):(!n.inst||st.scoreInst))});if(!ids.length)continue;
-      const ns=ids.map(id=>notes.find(x=>x.id===id));const len=Math.max(1,Math.round(Math.max(...ns.map(n=>n.e-n.s))/(o.g||ana.g)));
+    const AS=anaPartitura()||ana;for(const o of AS.on){const ids=o.ids.filter(id=>{const n=notes.find(x=>x.id===id);return n&&n.h===hand&&(st.focus?((n.inst||'piano')===st.focus):(!n.inst||st.scoreInst))});if(!ids.length)continue;
+      const ns=ids.map(id=>notes.find(x=>x.id===id));const len=Math.max(1,Math.round(Math.max(...ns.map(n=>n.e-n.s))/(o.g||AS.g)));
       evs.push({slot:o.slot,ps:[...new Set(ns.map(n=>n.p))].sort((a,b)=>a-b),ids,len,hand})}
     const items=res[hand];let cur=0;
     const span=(type,from,to,ev)=>{while(from<to){const end=Math.min(to,(Math.floor(from/per)+1)*per);const pcs=decompose(end-from);for(const [u,k] of pcs){items.push({type,slot:from,u,val:k,ev,hand});from+=u}}if(type==='n'&&items.length)items[items.length-1].last=true};
@@ -2064,7 +2215,7 @@ function drawScore(){
   for(const top of [tTop,bTop]){g.fillText(String(st.meter),56,top+ls*1.05);g.fillText('4',56,top+ls*3.05)}
   // barlines + numbers
   g.textBaseline='alphabetic';g.font='500 9px Inter, sans-serif';g.textAlign='left';
-  for(let m=0;m<=meas;m++){const x=left+m*(per*uw+mp);g.lineWidth=m===meas?2.4:1;g.beginPath();g.moveTo(x,tTop);g.lineTo(x,tBot);g.moveTo(x,bTop);g.lineTo(x,bBot);g.stroke();if(m<meas){g.fillStyle='#7d776d';g.fillText(String(m+1),x+3,tTop-8);g.fillStyle=ink}}
+  for(let m=0;m<=meas;m++){const x=left+m*(per*uw+mp);g.lineWidth=m===meas?2.4:1;g.beginPath();g.moveTo(x,tTop);g.lineTo(x,tBot);g.moveTo(x,bTop);g.lineTo(x,bBot);g.stroke();if(m<meas){const num=m+1+(ASC?ASC.compas0:0);if(num>0){g.fillStyle='#7d776d';g.fillText(String(num),x+3,tTop-8);g.fillStyle=ink}}}
   hits=[];
   const act=new Set(notes.filter(n=>st.t>=n.s&&st.t<n.e).map(n=>n.id));
   const staffs={R:{bot:tBot,base:30,top:tTop},L:{bot:bBot,base:18,top:bTop}};
@@ -2133,7 +2284,7 @@ score.addEventListener('pointerdown',e=>{const r=score.getBoundingClientRect(),x
   const id=it.ev.ids.find(id=>{const n=notes.find(q=>q.id===id);return n&&n.p===b.p})??it.ev.ids[0];const n=notes.find(q=>q.id===id);if(n){if(st.playing)stopAll();st.t=n.s+.01;lastT=st.t;sel=n.id;stats();drawScore()}});
 let lastScore=0;
 (function follow(){requestAnimationFrame(follow);if(st.tab!=='score'||$('#v-studio').hidden||!st.playing)return;const now=performance.now();if(now-lastScore<120)return;lastScore=now;drawScore();
-  if($('#scFollow').checked&&ana&&scoreGeo){const i=ana.on.findIndex(o=>o.t>st.t);const o=ana.on[Math.max(0,(i<0?ana.on.length:i)-1)];if(o){const x=scoreGeo.xOf(o.slot),w=$('#scorewrap');if(x<w.scrollLeft+40||x>w.scrollLeft+w.clientWidth-60)w.scrollLeft=x-80}}})();
+  if($('#scFollow').checked&&ana&&scoreGeo){const AO=(ASC||ana).on;const i=AO.findIndex(o=>o.t>st.t);const o=AO[Math.max(0,(i<0?AO.length:i)-1)];if(o){const x=scoreGeo.xOf(o.slot),w=$('#scorewrap');if(x<w.scrollLeft+40||x>w.scrollLeft+w.clientWidth-60)w.scrollLeft=x-80}}})();
 
 /* ---------- quantize ---------- */
 let origTimes=null;
@@ -2886,7 +3037,7 @@ function quantize2(){
 function qReset2(){if(!orig2){toast('Las notas ya están como en la grabación.');return}pushUndo();notes=JSON.parse(orig2.notes);st.gridFixed=orig2.grid;DUR=orig2.dur;orig2=null;sel=null;stats();qSync();toast('Notas devueltas a la grabación original.');restartIfPlaying()}
 async function saveEdits(){
   if(!CURRENT||!CURRENT.id||!dbP){toast(CURRENT&&CURRENT.id?'No se puede guardar en esta vista.':'Esta es la pieza de ejemplo: graba una pieza tuya para guardar cambios.');return}
-  try{const {id,...rest}=CURRENT;let upd={...rest,notas:notes.map(n=>[+n.s.toFixed(3),+n.e.toFixed(3),n.p,n.v,n.h,n.doubt?1:0,n.marks||null,n.color||null,n.inst||null]),grid:st.gridFixed||null,bpm:st.bpm,compas:st.meter,editado:new Date().toISOString()};if(typeof MK!=='undefined'&&MK.Proyecto)upd=MK.Proyecto.aV2(upd,{artNotas:notes.map(n=>n.art||null),artPistas:st.ta||{}});delete upd._buf;
+  try{const {id,...rest}=CURRENT;let upd={...rest,notas:notes.map(n=>[+n.s.toFixed(3),+n.e.toFixed(3),n.p,n.v,n.h,n.doubt?1:0,n.marks||null,n.color||null,n.inst||null]),grid:st.gridFixed||null,mapaTempo:mapaParaGuardar(),bpm:st.bpm,compas:st.meter,editado:new Date().toISOString()};if(typeof MK!=='undefined'&&MK.Proyecto)upd=MK.Proyecto.aV2(upd,{artNotas:notes.map(n=>n.art||null),artPistas:st.ta||{}});delete upd._buf;
     await dbP.doc('piezas/'+id).set(upd);CURRENT={id,...upd};toast('Cambios guardados.')}catch(e){toast('No se pudieron guardar los cambios ('+((e&&e.code)||'error')+').')}
 }
 /* arrastrar y estirar en el escenario (sustituye al editor anterior) */
@@ -3251,7 +3402,7 @@ function clipBar(){const b=$('#clipBox');if(!b)return;b.hidden=!CLIP;if(CLIP)$('
 
 /* ================= PROYECTOS: guardar, autoguardado, copia, copia de seguridad, importar ================= */
 let dirty=false,saving=false,saveTimer=null,lastSig='',autosave=true;
-function noteSig(){let h=notes.length;for(const n of notes)h=(h*31+Math.round(n.s*100)*7+Math.round(n.e*100)*3+n.p+(n.color?n.color.length:0)+(n.marks?17:0))%1e9;return h+'|'+(st.gridFixed?st.gridFixed.bpm+':'+st.gridFixed.t0.toFixed(3):'')+'|'+st.meter}
+function noteSig(){let h=notes.length;for(const n of notes)h=(h*31+Math.round(n.s*100)*7+Math.round(n.e*100)*3+n.p+(n.color?n.color.length:0)+(n.marks?17:0))%1e9;return h+'|'+(st.gridFixed?st.gridFixed.bpm+':'+st.gridFixed.t0.toFixed(3):'')+'|'+st.meter+'|'+st.pulso}
 function getSettings(){return {automFX:st.automFX||{},extraTracks:st.extraTracks||[],ts:st.ts,iv:st.iv,hide:st.hide,im:st.im,tpl:st.tpl,R:st.R,L:st.L,bg:st.bg==='foto'?'negro':st.bg,fx:[...st.fx],names:st.names,gridLines:st.gridLines,piano:st.piano,pedal:st.pedal,reverb:st.reverb,bright:st.bright,vol:st.vol,room:st.room,pan:st.pan||0,solo:st.solo||{},meter:st.meter,sub:st.sub,look:LOOK}}
 function defaultSettings(){return {tpl:'mont',R:TPL.mont.R,L:TPL.mont.L,bg:'negro',fx:['brillo'],names:false,gridLines:true,piano:origBuf?'orig':'cola',pedal:.45,reverb:.3,bright:.55,vol:.8,room:'sala',hide:{},im:{},look:3.4}}
 function applySettings(a){if(!a)return;
@@ -3263,7 +3414,7 @@ function applySettings(a){if(!a)return;
 function setSaveState(t,ok){const el=$('#saveState');if(!el)return;el.textContent=t;el.style.color=ok?'var(--accent)':'var(--muted)'}
 function projDoc(extra){const d=projDocV1(extra);if(TRANSCRIPCIONES.length)d.transcripciones=TRANSCRIPCIONES;else delete d.transcripciones;if(!(typeof MK!=='undefined'&&MK.Proyecto))return d;const v2=MK.Proyecto.aV2(d,{artNotas:notes.map(n=>n.art||null),artPistas:st.ta||{}});
   return MK.Proyecto.aV3(v2,instDe,esPianoInst,{extra:st.extraTracks||[],ficha:k=>({nombre:nombrePista(k),color:(INST[k]&&INST[k].color)||null,orden:ordenPista(k)})})}
-function projDocV1(extra){const base=CURRENT?(({id,_buf,...r})=>r)(CURRENT):{};return {...base,notas:notes.map(n=>[+n.s.toFixed(3),+n.e.toFixed(3),n.p,n.v,n.h,n.doubt?1:0,n.marks||null,n.color||null,n.inst||null]),grid:st.gridFixed||null,bpm:curBpm(),compas:st.meter,duracion:+DUR.toFixed(1),estado:'lista',ajustes:getSettings(),autom:st.autom||[],automT:st.automT||{},editado:new Date().toISOString(),...(extra||{})}}
+function projDocV1(extra){const base=CURRENT?(({id,_buf,...r})=>r)(CURRENT):{};return {...base,notas:notes.map(n=>[+n.s.toFixed(3),+n.e.toFixed(3),n.p,n.v,n.h,n.doubt?1:0,n.marks||null,n.color||null,n.inst||null]),grid:st.gridFixed||null,mapaTempo:mapaParaGuardar(),bpm:curBpm(),compas:st.meter,duracion:+DUR.toFixed(1),estado:'lista',ajustes:getSettings(),autom:st.autom||[],automT:st.automT||{},editado:new Date().toISOString(),...(extra||{})}}
 async function saveProject(silent){
   if(!dbP){setSaveState('No se puede guardar aquí');if(!silent)toast('No se puede guardar en esta vista.');return}
   if(!CURRENT||!CURRENT.id){if(!silent)saveAsSheet(false);else setSaveState('Pieza de ejemplo: toca Guardar para crear tu proyecto');return}
@@ -3515,14 +3666,14 @@ function newTrackSheet(pre){
    <button class="ghost" type="button" id="ntEmpty" style="text-align:center">✎ Sin piano: crear pista vacía y escribir a mano</button>
    <div class="toggle"><span>Escuchar la pieza mientras grabo<small>Usa <b>auriculares con cable</b>: si suena por el altavoz, el micrófono también la graba</small></span><input type="checkbox" class="sw2" id="ntListen" checked></div>
    <div class="toggle"><span>Ajustar al tempo al terminar<small>Coloca cada nota en la línea más cercana</small></span><input type="checkbox" class="sw2" id="ntSnap" checked></div>
-   <p class="hint">Empieza en <b>${fmt(tStart)}</b>, donde está la línea del teclado. Hay <b>dos compases de cuenta previa</b> a ${curBpm()} BPM antes de que empiece a grabar: mira los círculos.</p>
+   <p class="hint">Empieza en <b>${fmt(tStart)}</b>, donde está la línea del teclado. Hay <b>dos compases de cuenta previa</b> a ${bpmLocal()} BPM antes de que empiece a grabar: mira los círculos.</p>
    <div class="beats" id="rBeats">${'<i></i>'.repeat(st.meter)}</div><input type="checkbox" id="rMet" checked hidden>
    ${latBoxHTML()}<div id="ntMic"></div><label class="recbtn alt" for="ntFile">O elegir una grabación ya hecha</label><input type="file" id="ntFile" accept="audio/*,video/*" hidden><p class="saved" id="ntMsg"></p>`);
   $('#ntFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;listen=false;tStart=st.t;$('#ntMsg').textContent='Leyendo la grabación…';let A;try{A=await wDecode(f)}catch(err){A=await wLiveAsk(f,$('#ntMsg'));if(!A)return}finishTrack(A)};
   chips($('#ntInst'),[['piano','Piano'],...instOpciones()],null,k=>{inst=k;$$('#ntInst .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));previewInst(k)});
   $$('#ntInst .chip').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.k===inst);b.style.boxShadow=`inset 3px 0 0 ${INST_DEF[b.dataset.k]?INST_DEF[b.dataset.k].color:'#dfe8f5'}`});
   $('#ntListen').onchange=e=>listen=e.target.checked;$('#ntSnap').onchange=e=>snapOn=e.target.checked;
-  st.recBpm=curBpm();countIn=2;during='visual';wireLatBox($('#sheetbox'));
+  st.recBpm=bpmLocal();countIn=2;during='visual';wireLatBox($('#sheetbox'));
   $('#ntEmpty').onclick=()=>{closeSheet();createEmptyTrack(inst)};
   micUI($('#ntMic'),A=>finishTrack(A),{metro:true,max:600,label:'Grabar pista',
     onT0:t0=>{capT0=t0;tStart=st.t;if(listen){const ms=Math.max(0,(t0-ac.currentTime)*1000);setTimeout(()=>{play()},ms)}},
@@ -3624,7 +3775,7 @@ let acTimers=[];
 function autoCancelCount(){acTimers.forEach(t=>{clearTimeout(t);clearInterval(t)});acTimers=[];metStop();const d=$('#autoRecDot');if(d)d.textContent='● REC'}
 async function autoCountIn(){
   if(st.playing)stopAll();autoCancelCount();await ensureAudio();try{await ac.resume()}catch(e){}
-  const bpm=curBpm(),bl=60/bpm,beats=2*st.meter,T=ac.currentTime+.25,startAt=T+beats*bl;st.recBpm=bpm;
+  const bpm=bpmLocal(),bl=60/bpm,beats=2*st.meter,T=ac.currentTime+.25,startAt=T+beats*bl;st.recBpm=bpm;
   metStart(T,2,true);
   const dot=$('#autoRecDot');dot.hidden=false;
   const iv=setInterval(()=>{const left=Math.ceil((startAt-ac.currentTime)/bl-.001);dot.textContent=left>0?`Entra en ${left}`:'● REC'},60);acTimers.push(iv);
@@ -3881,7 +4032,7 @@ function exportarMidi(){
  if(por.piano_R)pistas.push({nombre:np+' · mano derecha',instrumento:pk,notas:por.piano_R});
  if(por.piano_L)pistas.push({nombre:np+' · mano izquierda',instrumento:pk,notas:por.piano_L});
  for(const k of Object.keys(por).filter(k=>!k.startsWith('piano_')).sort((a,b)=>ordenPista(a)-ordenPista(b)))pistas.push({nombre:nombrePista(k),instrumento:instDe(k),notas:por[k]});
- return new Blob([MK.Exportar.midi(pistas,curBpm(),st.meter||4)],{type:'audio/midi'});
+ return new Blob([MK.Exportar.midi(pistas,curBpm(),st.meter||4,mapaExport())],{type:'audio/midi'});
 }
 
 const u8de=d=>d instanceof ArrayBuffer?new Uint8Array(d.slice(0)):new Uint8Array(d.buffer,d.byteOffset,d.byteLength).slice();
@@ -4545,7 +4696,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.10';
+const MK_VERSION='2026.12.10.2';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
@@ -4637,7 +4788,82 @@ if(globalThis.MK_DEV||betaActiva())(function(){
 /* E6: al guardar, se pide protección de datos (una vez) y se avisa si el proyecto es grande */
 {const _sp=saveProject,avisados=new Set();saveProject=async function(s){const r=await _sp(s);try{if(!ALMAC.pedido)pedirPersistencia().then(avisoPersistencia);
  if(CURRENT&&CURRENT.id&&!avisados.has(CURRENT.id)){const t=await tamanoProyecto();if(t>TAM_AVISO){avisados.add(CURRENT.id);toast(`Proyecto grande (${tamTxt(t)}). Haz una copia de seguridad y vigila el espacio del dispositivo.`)}}}catch(e){}return r}}
-if(window.__mk)Object.assign(window.__mk,{mezclaOffline,exportarMp4,exportarMidi,compartirODescargar,marcaTexto,primingAAC,bancoEjecutar,bancoTexto,BANCO,descartadas,recuperarDescartada,volverAlOriginal,hojaTranscripcion,limpiarConOriginal,bpInfer:(...a)=>bpInfer(...a),bpNotes:(...a)=>bpNotes(...a),a22050:(...a)=>a22050(...a),decodificar:(...a)=>decodificar(...a),mkClean:(...a)=>mkClean(...a),aplicarArt,artEfectiva,marcaArt,artIncompatible,pintarArtPicker,crearCapa,aplicarPreset,quitarPreset,hojaPresets,avisoRango,transportarAlRango,abOriginal,notasFuera,PRESETS_BASE,groupPanel:()=>groupPanel(),selSet:()=>selSet,bibliotecaInstrumentos,mixUI:()=>mixUI(),aplicarSolo,sonando,setReverbCompartida:v=>{REVERB_COMPARTIDA=!!v},crearPista,duplicarPista,eliminarPista,renombrarPista,cambiarInstrumento,colorPista,nombrePista,instDe,menuPista,exportarMidiPistas:()=>exportarMidi(),kitAbrir,kitLeer,piezaSintetica,verificarMp4,sincroniaArchivo,guardarVideo,listaVideos,pedirPersistencia,ALMAC,tamanoProyecto,escenaApp:(...a)=>escenaApp(...a)});if(window.__mk)Object.defineProperty(window.__mk,"origBuf",{get:()=>origBuf});if(window.__mk)Object.defineProperty(window.__mk,"PISTAS",{get:()=>PISTAS});if(window.__mk)Object.defineProperty(window.__mk,"TRANSCRIPCIONES",{get:()=>TRANSCRIPCIONES,set:v=>{TRANSCRIPCIONES=v;CACHE_DESC=null}});
+var T3_LISTO=false,ASC=null;
+/* ================= T3 · MAPA DE TEMPO UNIFICADO =================
+   Una sola referencia temporal (MK.Tempo) para: líneas de Synthesia y del editor, imán al tiempo, partitura,
+   metrónomo al reproducir, cuenta previa de las capas, MIDI y vídeo (que dibuja las mismas líneas).
+   Los tiempos de las notas (la interpretación) no se tocan. Dos tipos de pulso:
+   - 'constante': el de siempre (t0 + BPM). Proyectos antiguos y grabaciones con metrónomo.
+   - 'estimado': sigue el rubato de la interpretación (se guarda pulso a pulso). */
+st.pulso='constante';let MAPA_RUBATO=null,MAPA_ORIGEN='constante';
+function iniciosAgrupados(){const ns=[...notes].sort((a,b)=>a.s-b.s),out=[];for(const n of ns){if(!out.length||n.s-out[out.length-1]>=.045)out.push(n.s)}return out}
+function mapaBaseConst(){if(!st.gridFixed)fitGrid();return MK.Tempo.constante(st.gridFixed.t0,st.gridFixed.bpm,null,null,st.meter,MAPA_ORIGEN==='metronomo'?'metronomo':'constante')}
+function mapaActual(){return (st.pulso==='estimado'&&MAPA_RUBATO)?MAPA_RUBATO:mapaBaseConst()}
+function estimarMapa(){analyze();if(!ana||ana.on.length<2)return null;return MK.Tempo.desdeCasillas(ana.on.map(o=>({t:o.t,slot:o.slot})),st.sub,st.meter,ana.g)}
+/* qué pulso describe mejor la pieza: desviación de los ataques respecto a su casilla */
+function errorMapa(m,sub){const on=iniciosAgrupados();if(!on.length)return 0;let s=0;for(const t of on){const b=MK.Tempo.pulsoEn(m,t)*sub;s+=Math.abs(b-Math.round(b))}return s/on.length}   // desviación media en fracciones de casilla (0 = cada ataque en su casilla; 0,5 = máximo)
+/* misma fase que fitGrid, pero con el tempo del metrónomo (grabaciones con metrónomo) */
+function fitGridBpm(bpm){analyze();if(!ana||ana.on.length<2){st.gridFixed={t0:0,bpm};return}
+  const sub=st.sub,bl=60/bpm,g=bl/sub,on=ana.on;let cx=0,cy=0;on.forEach(o=>{const a=2*Math.PI*o.t/g;cx+=Math.cos(a);cy+=Math.sin(a)});
+  const ph=((Math.atan2(cy,cx)/(2*Math.PI))*g+g)%g;let bestK=0,bs=-1;
+  for(let k=0;k<sub;k++){let sc=0;on.forEach(o=>{const x=((o.t-ph-k*g)/bl)%1,d=Math.min(Math.abs(x),1-Math.abs(x));if(d<.12)sc+=1+o.ids.length*.2});if(sc>bs){bs=sc;bestK=k}}
+  const beat0=ph+bestK*g,first=on[0].t;let t0=beat0+Math.floor((first-beat0)/bl+.5)*bl;if(t0>first+g/2)t0-=bl;st.gridFixed={t0,bpm};st.bpm=bpm}
+computeGrid=function(){
+  if(!st.gridFixed)fitGrid();const {t0,bpm}=st.gridFixed,bl=60/bpm;
+  const ini=Math.min(t0,...notes.map(n=>n.s)),end=Math.max(DUR,...notes.map(n=>n.e))+bl*st.meter*2;
+  const ext=(st.pulso==='estimado'&&MAPA_RUBATO)?MK.Tempo.cubrir(MAPA_RUBATO,ini,end):MK.Tempo.constante(t0,bpm,ini,end,st.meter,MAPA_ORIGEN==='metronomo'?'metronomo':'constante');
+  ext.compas=st.meter;return {beats:ext.pulsos,meter:st.meter,t0,bpm,off:ext.primero,mapa:ext};
+};
+/* imán «compás»: ahora cae en la línea de compás real (antes ignoraba la anacrusa) */
+snapT=function(t,div){if(!GRID)return t;if(div!=='bar')return beatTime(Math.round(beatPos(t)/div)*div);const m=GRID.meter,o=GRID.off;return beatTime(Math.round((beatPos(t)+o)/m)*m-o)};
+/* metrónomo al reproducir: los mismos pulsos que las líneas */
+beatTimes=function(){if(!GRID)GRID=computeGrid();if(!GRID)return[];return GRID.beats.map((t,i)=>({t,b:i+GRID.off})).filter(x=>x.t>=0).map(x=>({t:x.t,b:((x.b%st.meter)+st.meter)%st.meter}))};
+/* tempo en el punto de reproducción (para la cuenta previa de una capa nueva) */
+function bpmLocal(){if(!T3_LISTO||st.pulso!=='estimado'||!GRID)return curBpm();const M=GRID.mapa;return Math.max(30,Math.min(240,Math.round(MK.Tempo.bpmEn(M,MK.Tempo.pulsoEn(M,st.t)))))}
+/* partitura: cada ataque se coloca en su casilla del mapa (mismos compases que el editor) */
+function anaPartitura(){
+  if(!T3_LISTO||!ana)return null;if(!GRID)GRID=computeGrid();if(!GRID)return null;const M=GRID.mapa,sub=st.sub,per=st.meter*sub,T=MK.Tempo,on=[];
+  for(const o of ana.on){const b=T.pulsoEn(M,o.t),sl=Math.round(b*sub),k=Math.floor(b),g=(T.tiempoDe(M,k+1)-T.tiempoDe(M,k))/sub;const c=on[on.length-1];
+    if(c&&c.slot===sl){c.ids.push(...o.ids);c.ps.push(...o.ps)}else on.push({t:o.t,ids:[...o.ids],ps:[...o.ps],slot:sl,g})}
+  if(!on.length)return null;const slot0=Math.floor(on[0].slot/per)*per;on.forEach(o=>o.slot-=slot0);
+  const gs=on.map(o=>o.g).sort((a,b)=>a-b);ASC={on,g:gs[gs.length>>1],compas0:slot0/per};return ASC;
+}
+/* al cambiar el tempo, el pulso con rubato se estira igual que las notas */
+const _setTempoT3=setTempo;setTempo=function(nb){const old=st.gridFixed?{...st.gridFixed}:null;_setTempoT3(nb);
+  if(MAPA_RUBATO&&old&&st.gridFixed&&st.gridFixed.bpm!==old.bpm){const r=old.bpm/st.gridFixed.bpm,t0=old.t0;MAPA_RUBATO={...MAPA_RUBATO,bpm:st.gridFixed.bpm,pulsos:MAPA_RUBATO.pulsos.map(p=>t0+(p-t0)*r)};GRID=computeGrid();if(st.tab==='score')drawScore()}};
+/* «Ajustar todas las notas» con pulso que sigue la interpretación: cada nota va a su casilla del mapa y conserva el rubato */
+const _quantizeT3=quantize2;quantize2=function(){
+  if(st.pulso!=='estimado'||!MAPA_RUBATO)return _quantizeT3();
+  GRID=computeGrid();if(!GRID){toast('Hacen falta más notas.');return}
+  if(!orig2)orig2={notes:JSON.stringify(notes),grid:st.gridFixed,dur:DUR};pushUndo();
+  const d=st.qdiv||.25,R=x=>Math.round(x/d)*d;
+  notes.forEach(n=>{const a=R(beatPos(n.s));let b=R(beatPos(n.e));if(b-a<d*.9)b=a+d;n.s=Math.max(0,beatTime(a));n.e=beatTime(b)-.02;n.doubt=false});
+  DUR=Math.max(DUR,Math.max(...notes.map(n=>n.e))+1);
+  if(st.piano==='orig'){st.piano='cola';buildPianos();syncPedal();toast('Para oír el ritmo ajustado se usa un piano de la app. Tu grabación original no cambia.')}
+  else toast('Notas ajustadas al pulso de tu interpretación (con tu rubato).');
+  stats();qSync();restartIfPlaying()};
+/* elección del pulso al abrir una pieza */
+const _resetT3=resetEditorState;resetEditorState=function(){
+  MAPA_RUBATO=null;st.pulso='constante';MAPA_ORIGEN='constante';_resetT3();
+  const P=CURRENT,c=P&&P.mapaTempo;
+  if(c&&(!P.grid||(Math.abs((P.grid.bpm||0)-c.bpm)<1e-6&&Math.abs((P.grid.t0||0)-c.t0)<.002))){   // mapa guardado y coherente con la rejilla
+    if(c.p){MAPA_RUBATO=MK.Tempo.expandir(c);st.pulso='estimado'}else{MAPA_ORIGEN=c.o||'constante';if(!P.grid){st.gridFixed={t0:c.t0,bpm:c.bpm};st.bpm=c.bpm}}}
+  else if(P&&!P.grid&&P.bpm&&notes.length>1){fitGridBpm(P.bpm);MAPA_ORIGEN='metronomo'}          // grabada con metrónomo
+  else if(notes.length>8){const est=estimarMapa(),ec=errorMapa(mapaBaseConst(),st.sub),ee=est?errorMapa(est,st.sub):1;if(ec>.06&&ee<ec*.6){MAPA_RUBATO=est;st.pulso='estimado'}}   // sin mapa guardado (también proyectos antiguos): el pulso que mejor describe la pieza
+  GRID=computeGrid();qSync();pulsoUI()};
+function cambiarPulso(k){if(k===st.pulso)return;if(k==='estimado'&&!MAPA_RUBATO)MAPA_RUBATO=estimarMapa();if(k==='estimado'&&!MAPA_RUBATO){toast('Hacen falta más notas.');return}st.pulso=k;GRID=computeGrid();pulsoUI();stats();if(st.tab==='score')drawScore();restartIfPlaying();
+  toast(k==='estimado'?'Las líneas siguen el pulso de tu interpretación (rubato). Tus notas no se mueven.':'Las líneas vuelven a un tempo fijo. Tus notas no se mueven.');if(CURRENT&&CURRENT.id&&typeof saveProject==='function'){clearTimeout(saveTimer);saveTimer=setTimeout(()=>saveProject(true),1500)}}
+function recalcularPulso(){const m=estimarMapa();if(!m){toast('Hacen falta más notas.');return}MAPA_RUBATO=m;st.pulso='estimado';GRID=computeGrid();pulsoUI();stats();if(st.tab==='score')drawScore();toast('Pulso recalculado a partir de las notas actuales.')}
+function pulsoUI(){let row=$('#pulsoRow');const qb=$('#qMode')&&$('#qMode').closest('.box');if(!qb)return;
+  if(!row){row=document.createElement('div');row.id='pulsoRow';row.innerHTML=`<p class="label" style="margin:10px 0 4px">Pulso</p><div class="chips" id="pulsoChips"></div><p class="hint" id="pulsoHint"></p><button class="ghost" type="button" id="pulsoRe" style="text-align:center">Recalcular el pulso</button>`;qb.insertBefore(row,qb.firstChild);
+    chips($('#pulsoChips'),[['constante','Tempo fijo'],['estimado','Sigue mi interpretación']],null,k=>cambiarPulso(k));$('#pulsoRe').onclick=recalcularPulso}
+  $$('#pulsoChips .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===st.pulso));$('#pulsoRe').hidden=st.pulso!=='estimado';
+  $('#pulsoHint').innerHTML=st.pulso==='estimado'?'Las líneas, la partitura, el metrónomo y el MIDI siguen <b>tu rubato</b>. Las notas quedan como las tocaste.':(MAPA_ORIGEN==='metronomo'?`Pulso del <b>metrónomo</b> con el que grabaste (${curBpm()} BPM).`:'Las líneas van a un <b>tempo fijo</b>. Elige «Sigue mi interpretación» si tocaste con rubato.')}
+function mapaParaGuardar(){if(!T3_LISTO||!st.gridFixed)return null;if(st.pulso==='estimado'&&MAPA_RUBATO)return MK.Tempo.compactar({...MAPA_RUBATO,compas:st.meter,t0:st.gridFixed.t0,bpm:st.gridFixed.bpm});return MK.Tempo.compactar({origen:MAPA_ORIGEN,compas:st.meter,t0:st.gridFixed.t0,bpm:st.gridFixed.bpm})}
+function mapaExport(){if(!T3_LISTO)return null;GRID=computeGrid();return GRID?GRID.mapa:null}
+T3_LISTO=true;GRID=computeGrid();pulsoUI();
+
+if(window.__mk)Object.assign(window.__mk,{mezclaOffline,exportarMp4,exportarMidi,compartirODescargar,marcaTexto,primingAAC,bancoEjecutar,bancoTexto,BANCO,descartadas,recuperarDescartada,volverAlOriginal,hojaTranscripcion,limpiarConOriginal,bpInfer:(...a)=>bpInfer(...a),bpNotes:(...a)=>bpNotes(...a),a22050:(...a)=>a22050(...a),decodificar:(...a)=>decodificar(...a),mkClean:(...a)=>mkClean(...a),aplicarArt,artEfectiva,marcaArt,artIncompatible,pintarArtPicker,crearCapa,aplicarPreset,quitarPreset,hojaPresets,avisoRango,transportarAlRango,abOriginal,notasFuera,PRESETS_BASE,groupPanel:()=>groupPanel(),selSet:()=>selSet,bibliotecaInstrumentos,mixUI:()=>mixUI(),aplicarSolo,sonando,setReverbCompartida:v=>{REVERB_COMPARTIDA=!!v},crearPista,duplicarPista,eliminarPista,renombrarPista,cambiarInstrumento,colorPista,nombrePista,instDe,menuPista,exportarMidiPistas:()=>exportarMidi(),cambiarPulso,recalcularPulso,mapaExport,anaPartitura,errorMapa,mapaBaseConst,estimarMapa,mapaParaGuardar,bpmLocal,computeGrid:()=>computeGrid(),kitAbrir,kitLeer,piezaSintetica,verificarMp4,sincroniaArchivo,guardarVideo,listaVideos,pedirPersistencia,ALMAC,tamanoProyecto,escenaApp:(...a)=>escenaApp(...a)});if(window.__mk)Object.defineProperty(window.__mk,"origBuf",{get:()=>origBuf});if(window.__mk)Object.defineProperty(window.__mk,"GRID",{get:()=>GRID});if(window.__mk)Object.defineProperty(window.__mk,"MAPA_RUBATO",{get:()=>MAPA_RUBATO});if(window.__mk)Object.defineProperty(window.__mk,"PISTAS",{get:()=>PISTAS});if(window.__mk)Object.defineProperty(window.__mk,"TRANSCRIPCIONES",{get:()=>TRANSCRIPCIONES,set:v=>{TRANSCRIPCIONES=v;CACHE_DESC=null}});
 
 qSync();
 syncVisual();
