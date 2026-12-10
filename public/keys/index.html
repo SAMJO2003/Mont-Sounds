@@ -275,7 +275,7 @@ div.li{cursor:default}
           </button>
           <button class="mode cam" data-rec="cam" type="button">
             <span class="ic"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 8h3l2-3h8l2 3h3v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg></span>
-            <span><h3>Manos + sonido</h3><p>Móvil fijo encima del teclado. Por ahora la app usa el <b>sonido</b> del vídeo: la cámara todavía no reconoce manos ni teclas.</p><span class="badge pro">Pro</span></span>
+            <span><h3>Vídeo + sonido</h3><p>Móvil fijo encima del teclado. Por ahora la transcripción usa solo el <b>audio</b> del vídeo: todavía no analiza las manos ni las teclas (en desarrollo).</p><span class="badge pro">Pro</span></span>
           </button>
           <div class="row-btns">
             <button class="ghost" type="button" data-toast="En la app podrás importar un audio, un vídeo o una nota de voz.">Importar<small>Audio, vídeo o nota de voz</small></button>
@@ -392,7 +392,7 @@ div.li{cursor:default}
         <section class="view" id="v-menu" hidden>
           <div class="planbox">
             <h3>Mont Keys Pro</h3>
-            <ul><li>Modo Manos + sonido (máxima precisión)</li><li>Todas las plantillas y efectos</li><li>Vídeos sin marca de agua, en 4K</li><li>Tus propios pianos grabados</li></ul>
+            <ul><li>Modo Vídeo + sonido <small style="display:block;opacity:.75;font-weight:400">Por ahora transcribe solo el audio del vídeo. El reconocimiento visual de manos y teclas está en desarrollo.</small></li><li>Todas las plantillas y efectos</li><li>Vídeos sin marca de agua, en 4K</li><li>Tus propios pianos grabados</li></ul>
             <button class="cta" id="goPro" type="button" style="width:100%">Probar Pro gratis 7 días</button>
             <p class="price" style="margin:8px 0 0">Ejemplo de precio: 4,99 USD/mes o 34,99 USD/año</p>
           </div>
@@ -1885,9 +1885,9 @@ $$('[data-legal]').forEach(b=>b.onclick=()=>{const v=LEGAL[b.dataset.legal];shee
 let meterT;
 function recSheet(mode){
   const cam=mode==='cam';
-  sheet(`<h3>${cam?'Manos + sonido':'Escuchar el piano'}</h3>
+  sheet(`<h3>${cam?'Vídeo + sonido':'Escuchar el piano'}</h3>
   <p>${cam?'Coloca el móvil fijo encima del teclado, con todas las teclas que vas a usar dentro del encuadre.':'Pon el móvil a 1 metro del piano, en una sala silenciosa.'}</p>
-  ${cam?'<p class="hint warn">Por ahora la app usa solo el <b>sonido</b> del vídeo: la cámara todavía no reconoce manos ni teclas. La precisión es la misma que en «Escuchar el piano».</p>':'<p class="hint warn">Este modo es menos preciso: la IA puede confundir octavas o notas muy suaves. Podrás corregir las notas después.</p>'}
+  ${cam?'<p class="hint warn">Por ahora la transcripción usa solo el <b>audio</b> del vídeo: todavía no analiza las manos ni las teclas. La precisión es la misma que en «Escuchar el piano». El reconocimiento visual está en desarrollo.</p>':'<p class="hint warn">Este modo es menos preciso: la IA puede confundir octavas o notas muy suaves. Podrás corregir las notas después.</p>'}
   <div class="box"><div class="toggle"><span>Metrónomo<small>Para grabar a la velocidad que quieras</small></span><input type="checkbox" class="sw2" id="rMet" checked></div>
   <div class="field">Tempo<span class="tempo"><button type="button" id="rDn" aria-label="Más lento">−</button><span class="bpm" id="rBpm">${st.recBpm}<small>BPM</small></span><button type="button" id="rUp" aria-label="Más rápido">+</button></span></div>
   <button class="ghost" type="button" id="rTap" style="text-align:center">Marcar el tempo con el dedo (Tap)</button>
@@ -4545,7 +4545,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.09';
+const MK_VERSION='2026.12.10';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
