@@ -275,7 +275,7 @@ div.li{cursor:default}
           </button>
           <button class="mode cam" data-rec="cam" type="button">
             <span class="ic"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 8h3l2-3h8l2 3h3v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg></span>
-            <span><h3>Manos + sonido</h3><p>Móvil fijo encima del teclado. Por ahora la app usa el <b>sonido</b> del vídeo: la cámara todavía no reconoce manos ni teclas.</p><span class="badge pro">Pro</span></span>
+            <span><h3>Vídeo + sonido</h3><p>Móvil fijo encima del teclado. Por ahora la transcripción usa solo el <b>audio</b> del vídeo: todavía no analiza las manos ni las teclas (en desarrollo).</p><span class="badge pro">Pro</span></span>
           </button>
           <div class="row-btns">
             <button class="ghost" type="button" data-toast="En la app podrás importar un audio, un vídeo o una nota de voz.">Importar<small>Audio, vídeo o nota de voz</small></button>
@@ -392,7 +392,7 @@ div.li{cursor:default}
         <section class="view" id="v-menu" hidden>
           <div class="planbox">
             <h3>Mont Keys Pro</h3>
-            <ul><li>Modo Manos + sonido (máxima precisión)</li><li>Todas las plantillas y efectos</li><li>Vídeos sin marca de agua, en 4K</li><li>Tus propios pianos grabados</li></ul>
+            <ul><li>Modo Vídeo + sonido <small style="display:block;opacity:.75;font-weight:400">Por ahora transcribe solo el audio del vídeo. El reconocimiento visual de manos y teclas está en desarrollo.</small></li><li>Todas las plantillas y efectos</li><li>Vídeos sin marca de agua, en 4K</li><li>Tus propios pianos grabados</li></ul>
             <button class="cta" id="goPro" type="button" style="width:100%">Probar Pro gratis 7 días</button>
             <p class="price" style="margin:8px 0 0">Ejemplo de precio: 4,99 USD/mes o 34,99 USD/año</p>
           </div>
@@ -1886,9 +1886,9 @@ $$('[data-legal]').forEach(b=>b.onclick=()=>{const v=LEGAL[b.dataset.legal];shee
 let meterT;
 function recSheet(mode){
   const cam=mode==='cam';
-  sheet(`<h3>${cam?'Manos + sonido':'Escuchar el piano'}</h3>
+  sheet(`<h3>${cam?'Vídeo + sonido':'Escuchar el piano'}</h3>
   <p>${cam?'Coloca el móvil fijo encima del teclado, con todas las teclas que vas a usar dentro del encuadre.':'Pon el móvil a 1 metro del piano, en una sala silenciosa.'}</p>
-  ${cam?'<p class="hint warn">Por ahora la app usa solo el <b>sonido</b> del vídeo: la cámara todavía no reconoce manos ni teclas. La precisión es la misma que en «Escuchar el piano».</p>':'<p class="hint warn">Este modo es menos preciso: la IA puede confundir octavas o notas muy suaves. Podrás corregir las notas después.</p>'}
+  ${cam?'<p class="hint warn">Por ahora la transcripción usa solo el <b>audio</b> del vídeo: todavía no analiza las manos ni las teclas. La precisión es la misma que en «Escuchar el piano». El reconocimiento visual está en desarrollo.</p>':'<p class="hint warn">Este modo es menos preciso: la IA puede confundir octavas o notas muy suaves. Podrás corregir las notas después.</p>'}
   <div class="box"><div class="toggle"><span>Metrónomo<small>Para grabar a la velocidad que quieras</small></span><input type="checkbox" class="sw2" id="rMet" checked></div>
   <div class="field">Tempo<span class="tempo"><button type="button" id="rDn" aria-label="Más lento">−</button><span class="bpm" id="rBpm">${st.recBpm}<small>BPM</small></span><button type="button" id="rUp" aria-label="Más rápido">+</button></span></div>
   <button class="ghost" type="button" id="rTap" style="text-align:center">Marcar el tempo con el dedo (Tap)</button>
@@ -1901,7 +1901,7 @@ function recSheet(mode){
   <div class="meter" id="meter">${'<i></i>'.repeat(28)}</div>
   <p class="hint">Nivel del micrófono: verde = bien, amarillo = muy fuerte.</p>
   <div class="rec" aria-hidden="true"></div>
-  <p class="hint" style="text-align:center">Para grabar de verdad en este prototipo, empieza por "Conoce tu piano": cada paso abre la cámara de tu móvil y guarda la grabación. La conversión a notas la hace Claude con tus grabaciones.</p>
+  <p class="hint" style="text-align:center">Para empezar, prueba "Conoce tu piano": cada paso abre la cámara de tu móvil y guarda la grabación. La conversión a notas la hace la propia app, en tu móvil.</p>
   <button class="cta" type="button" id="goWiz">Grabar con "Conoce tu piano"</button>
   <button class="ghost" type="button" id="useEx" style="text-align:center">Ver la grabación de ejemplo</button>`);
   const bars=$$('#meter i');meterT=setInterval(()=>bars.forEach((b,i)=>{const v=Math.random()*(.4+.6*Math.abs(Math.sin(Date.now()/400+i/4)));b.style.transform='scaleY('+((8+v*46)/54).toFixed(3)+')';b.style.background=v>.85?'var(--warn)':'var(--accent)'}),90);
@@ -2359,14 +2359,14 @@ async function wSessionDoc(){
   return ref;
 }
 async function wStore(step,data,blobs){
-  if(!W.db||!W.assets)return {ok:false,msg:'Guardado no disponible aquí: abre la app desde claude.ai con tu cuenta.'};
+  if(!W.db||!W.assets)return {ok:false,msg:'No se puede guardar: este navegador no permite usar el almacenamiento (¿modo privado?).'};
   try{
     if(!W.sid){W.sid='s'+Date.now().toString(36);wSave()}
     const ids=[];
     for(const [b,type] of blobs){const r=await W.assets.upload(b,{type});ids.push(r.id)}
     await W.db.doc(`sesiones/${W.sid}/pasos/${String(W_STEPS.indexOf(step)).padStart(2,'0')}-${step.id}`).set({paso:step.id,titulo:step.title,assets:ids,...data,guardado:new Date().toISOString()});
     await wSessionDoc();
-    return {ok:true,msg:'Guardado. Claude podrá analizar esta grabación.'};
+    return {ok:true,msg:'Guardado en tu dispositivo.'};
   }catch(e){const c=e&&e.code;return {ok:false,msg:c==='too_large'?'El archivo es demasiado grande (máx. 20 MB). Graba un fragmento más corto.':c==='not_granted'?'Sin permiso para guardar en esta vista.':'No se pudo guardar ('+(c||'error')+'). Puedes repetir.'}}
 }
 
@@ -2429,7 +2429,7 @@ function wAnalyze(step,A){
   else if(step.check==='dyn'){const top=[...on].sort((a,c)=>c.lvl-a.lvl).slice(0,3).sort((a,c)=>a.t-c.t);if(top.length===3){const lv=top.map(o=>o.lvl);m.niveles=lv.map(l=>+l.toFixed(1));const rg=Math.max(...lv)-Math.min(...lv);m.rango_dB=+rg.toFixed(1);cells.push(['Suave · medio · fuerte',lv.map(l=>l.toFixed(0)).join(' · ')],['Rango dinámico',rg.toFixed(0)+' dB']);if(!v)v=rg>12?['ok','Buen contraste entre suave y fuerte.']:['warn','Casi no hay diferencia entre suave y fuerte. Al grabar en vídeo, el iPhone iguala el volumen automáticamente. Exagera el contraste o usa Notas de voz. En la app real esto se desactiva.']}
     else{cells.push(['Golpes detectados',String(on.length)]);if(!v)v=['warn','Esperaba 3 golpes. Repite dejando 2 segundos entre cada uno.']}}
   else if(step.check==='decay'){let mi=0;for(let i=0;i<b.r.length;i++)if(b.r[i]>b.r[mi])mi=i;const target=Math.max(b.r[mi]-40,b.noise+4);let j=mi;while(j<b.r.length&&b.r[j]>target)j++;const T=(j-mi)*b.hop/sr;m.decaimiento_s=+T.toFixed(2);cells.push(['Se apaga en',T.toFixed(1)+' s'],['Ruido',b.noise.toFixed(0)+' dB']);if(!v)v=T>6?['warn','La sala tiene bastante resonancia o eco. Una alfombra o cortinas ayudan.']:['ok','Medido. La app usará este tiempo para no confundir la resonancia con notas nuevas.']}
-  else if(step.check==='piece'){const dens=on.length/Math.max(1,dur);m.golpes_por_s=+dens.toFixed(2);cells.push(['Golpes por segundo',dens.toFixed(1)],['Distancia al ruido',(b.peak-b.noise).toFixed(0)+' dB']);if(!v)v=dur<20?['warn','Es una toma corta. Lo ideal es cerca de 1 minuto.']:['ok','Toma recibida. Claude la comparará con la partitura y con las otras posiciones.']}
+  else if(step.check==='piece'){const dens=on.length/Math.max(1,dur);m.golpes_por_s=+dens.toFixed(2);cells.push(['Golpes por segundo',dens.toFixed(1)],['Distancia al ruido',(b.peak-b.noise).toFixed(0)+' dB']);if(!v)v=dur<20?['warn','Es una toma corta. Lo ideal es cerca de 1 minuto.']:['ok','Toma recibida. Se guarda en tu dispositivo junto con las demás.']}
   else{cells.push(['Ruido',b.noise.toFixed(0)+' dB'],['Distancia al ruido',(b.peak-b.noise).toFixed(0)+' dB']);if(!v)v=b.peak>-12?['ok','Buen nivel: fuerte pero sin saturar.']:['ok','Nivel correcto.']}
   return {m,cells,v,r:b.r};
 }
@@ -2482,7 +2482,7 @@ function wRender(){
     <label class="label" for="wKeys">Número de teclas</label><select class="sel" id="wKeys"><option value="88">88 teclas (piano completo, la mayoría de acústicos)</option><option value="76">76 teclas</option><option value="73">73 teclas</option><option value="61">61 teclas (muchos digitales y teclados)</option><option value="49">49 teclas</option><option value="0">No lo sé</option></select>
     <p class="hint">Para contarlas rápido: cuenta los grupos de 2 teclas negras y multiplica. 88 teclas tienen 7 grupos completos más algunas sueltas; 61 teclas tienen 5.</p>
     <label class="label" for="wMic">Micrófono</label><select class="sel" id="wMic"><option value="movil">El del móvil</option><option value="externo">Micrófono externo</option></select>
-    <p class="hint">${W.db&&W.assets?'Las grabaciones se guardarán en este prototipo para que Claude las analice.':W.ready?'<span style="color:var(--warn)">En esta vista no se puede guardar. Ábrela desde claude.ai con tu cuenta para guardar las grabaciones.</span>':'Conectando…'}</p>`+nav('Empezar',false)}
+    <p class="hint">${W.db&&W.assets?'Las grabaciones se guardan en tu dispositivo para conocer tu piano.':W.ready?'<span style="color:var(--warn)">Este navegador no permite guardar aquí (¿modo privado?). Ábrela en una ventana normal para guardar las grabaciones.</span>':'Conectando…'}</p>`+nav('Empezar',false)}
   else if(step.kind==='colocar'){const t=W.profile.type;body=`<h2>Coloca el móvil</h2>${diagramSVG(t)}
     <p class="inst">${t==='cola'?'Tapa abierta. Móvil a <b>1–1,5 m</b>, en el lado curvo, apuntando a las cuerdas.':t==='digital'?'Si tu piano tiene <b>USB o MIDI</b>, la app recibirá las notas exactas. Si no, pon el móvil a <b>50 cm – 1 m</b> apuntando a los altavoces.':'Móvil en un <b>trípode o en una silla aparte</b>, a <b>50 cm – 1 m</b>, a la altura del teclado y cerca del Do central. Si puedes, abre la tapa de arriba.'}</p>
     <div class="checks">${[['El borde de abajo del móvil (donde está el micrófono) apunta al piano'],['El móvil <b>no</b> está encima del piano ni en el atril (la madera vibra)'],['Sin funda que tape el micrófono'],['Modo No molestar activado (sin notificaciones ni vibraciones)'],['Ventanas cerradas, sin ventilador ni aire acondicionado'],['Nada de auriculares Bluetooth conectados']].map((c,k)=>`<label class="check"><input type="checkbox" id="wc${k}"><span>${c[0]}</span></label>`).join('')}</div>`+nav('Listo')}
@@ -2764,7 +2764,7 @@ function recPiece(mode){
     const msg=out.querySelector('.saved');let notas=Pre||null;const t0=performance.now();
     if(!notas)try{notas=await convertAudio(A.x,p=>{const b=document.getElementById('cvF');if(b)b.style.width=Math.round(p*100)+'%';msg.textContent='Convirtiendo a notas en tu móvil… '+Math.round(p*100)+'%'})}catch(err){msg.textContent='No se pudo convertir en este móvil ('+((err&&err.message)||'error')+'). Se guardará para intentarlo después.'}
     const secs=((performance.now()-t0)/1000).toFixed(1);if(notas)msg.textContent=notas.length+' notas detectadas en '+secs+' s. Guardando…';
-    if(!W.db||!W.assets){window._cvResult=notas?notas.length+' notas en '+secs+' s':'sin notas';msg.textContent=(notas?notas.length+' notas detectadas en '+secs+' s. ':'')+'No se guardan en esta vista (abre la app desde claude.ai con tu cuenta).';if(notas){const bt=document.createElement('button');bt.className='cta';bt.type='button';bt.textContent='Abrir en el editor';bt.onclick=()=>{const b=ac.createBuffer(1,A.x.length,A.sr);b.getChannelData(0).set(A.x);closeSheet();openPiece({titulo:$('#pTitle').value||'Pieza',notas,duracion:A.dur,_buf:b})};out.appendChild(bt)}return}
+    if(!W.db||!W.assets){window._cvResult=notas?notas.length+' notas en '+secs+' s':'sin notas';msg.textContent=(notas?notas.length+' notas detectadas en '+secs+' s. ':'')+'No se pueden guardar en este navegador (¿modo privado?).';if(notas){const bt=document.createElement('button');bt.className='cta';bt.type='button';bt.textContent='Abrir en el editor';bt.onclick=()=>{const b=ac.createBuffer(1,A.x.length,A.sr);b.getChannelData(0).set(A.x);closeSheet();openPiece({titulo:$('#pTitle').value||'Pieza',notas,duracion:A.dur,_buf:b})};out.appendChild(bt)}return}
     try{
       const titulo=$('#pTitle').value.trim()||('Pieza del '+new Date().toLocaleDateString('es'));
       const ab0=audioParaGuardar(f,A),a=await W.assets.upload(ab0,{type:ab0.type||'audio/wav'});
@@ -4540,9 +4540,31 @@ async function bancoAbrir(){
   finally{$('#bcRun').disabled=false;$('#closeSheet').hidden=false}};
 }
 
+/* ================= VERSIÓN, PROTECCIÓN DE PROYECTOS Y FUNCIONES BETA =================
+   - Cada versión publicada tiene número (se ve en Menú) y una copia estable para poder volver atrás.
+   - La primera vez que se abre una versión nueva, se copian TODOS los documentos guardados en el dispositivo
+     (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
+   - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
+     claramente identificadas y desactivadas por defecto en la versión publicada. */
+const MK_VERSION='2026.12.10';
+function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
+async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
+ if(prev===MK_VERSION)return;
+ try{const d=await new Promise((ok,ko)=>{const r=indexedDB.open('montkeys',1);r.onupgradeneeded=()=>{r.result.createObjectStore('docs');r.result.createObjectStore('blobs')};r.onsuccess=()=>ok(r.result);r.onerror=()=>ko(r.error)});
+  const todos=await new Promise((ok,ko)=>{const out=[],c=d.transaction('docs').objectStore('docs').openCursor();c.onsuccess=()=>{const x=c.result;if(!x){ok(out);return}const k=String(x.key);if(!k.startsWith('respaldo'))out.push([k,x.value]);x.continue()};c.onerror=()=>ko(c.error)});
+  if(todos.length){const etiqueta=(prev||'anterior')+'_'+new Date().toISOString().slice(0,10);
+   await new Promise((ok,ko)=>{const t=d.transaction('docs','readwrite'),st2=t.objectStore('docs');todos.forEach(([k,v])=>st2.put(v,'respaldo_version/'+etiqueta+'/'+k.replace(/\//g,'|')));t.oncomplete=ok;t.onerror=()=>ko(t.error)})}
+  try{localStorage.setItem('mk_version_vista',MK_VERSION)}catch(e){}}catch(e){console.warn('No se pudo hacer la copia de la versión anterior',e)}}
+respaldoDeVersion();
+(function(){const pie=[...document.querySelectorAll('#v-menu p.hint')].pop();if(pie)pie.textContent=`Mont Keys · versión ${MK_VERSION}${globalThis.MK_DEV?' (desarrollo)':''} · © 2026 Santiago Agramont`;
+ const legal=$('#legal');if(!legal)return;const lb=document.createElement('p');lb.className='label';lb.textContent='Funciones Beta';const box=document.createElement('div');box.className='list';
+ box.innerHTML=`<div class="li"><span>Activar funciones Beta<small>Herramientas experimentales: vídeo de fondo, plantillas nuevas y pruebas del iPhone. Pueden cambiar o fallar.</small></span><input type="checkbox" class="sw2" id="betaT" aria-label="Activar funciones Beta" ${betaActiva()||globalThis.MK_DEV?'checked':''} ${globalThis.MK_DEV?'disabled':''}></div>`;
+ legal.parentNode.insertBefore(lb,legal.previousElementSibling);legal.parentNode.insertBefore(box,legal.previousElementSibling);
+ $('#betaT').onchange=e=>{try{localStorage.setItem('mk_beta',e.target.checked?'1':'0')}catch(er){}toast(e.target.checked?'Funciones Beta activadas. La app se recarga…':'Funciones Beta desactivadas. La app se recarga…');setTimeout(()=>location.reload(),1200)}})();
+
 /* ================= E7: PANEL PROVISIONAL DE DESARROLLO (solo en la versión de desarrollo) ================= */
-if(globalThis.MK_DEV)(function(){
- const fab=document.createElement('button');fab.type='button';fab.id='devFab';fab.textContent='DEV';fab.setAttribute('aria-label','Panel de desarrollo');
+if(globalThis.MK_DEV||betaActiva())(function(){
+ const fab=document.createElement('button');fab.type='button';fab.id='devFab';fab.textContent=globalThis.MK_DEV?'DEV':'BETA';fab.setAttribute('aria-label',globalThis.MK_DEV?'Panel de desarrollo':'Funciones Beta');
  fab.style.cssText='position:absolute;left:8px;top:10px;z-index:6;font:700 10px var(--mono);color:#0a0c11;background:#ff9a52;border:0;border-radius:8px;padding:5px 8px;cursor:pointer';
  const sw=$('.stagewrap');if(sw)sw.appendChild(fab);
  const R=(id,lab,min,max,step,val,fmtv)=>`<label class="label" for="${id}" style="display:flex;justify-content:space-between;margin:8px 0 2px">${lab}<b id="${id}V" style="font:600 11px var(--mono)">${fmtv?fmtv(val):val}</b></label><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}" style="width:100%">`;
@@ -4551,8 +4573,8 @@ if(globalThis.MK_DEV)(function(){
   if(st.playing)stopAll();await pedirPersistencia();
   const V=st.vbg||null,P=MK.Visual.PLANTILLAS,usadas=pistasUsadas().filter(k=>k!=='piano'&&INST[k]);
   const vids=await listaVideos(),tam=await tamanoProyecto();
-  sheet(`<h3>Panel de desarrollo <small style="font:600 10px var(--mono);opacity:.6">provisional</small></h3>
-  <button class="cta" type="button" id="dvKit" style="margin-bottom:8px">Pruebas del iPhone</button><button class="ghost" type="button" id="dvBanco" style="text-align:center;margin-bottom:8px">Banco de precisión</button>
+  sheet(`<h3>${globalThis.MK_DEV?'Panel de desarrollo':'Funciones Beta'} <small style="font:600 10px var(--mono);opacity:.6">${globalThis.MK_DEV?'provisional':'experimental'}</small></h3>
+  <button class="cta" type="button" id="dvKit" style="margin-bottom:8px">Pruebas del iPhone</button>${globalThis.MK_DEV?'<button class="ghost" type="button" id="dvBanco" style="text-align:center;margin-bottom:8px">Banco de precisión</button>':''}
   <p class="label">Plantillas temporales</p><div class="chips" id="dvTpl">${['',...Object.keys(P)].map(k=>`<button class="chip" type="button" data-k="${k}" aria-pressed="${(st.plantillaDev||'')===k}">${k?P[k].nombre:'Ninguna'}</button>`).join('')}</div>
   <p class="label">Ambiente</p><div class="chips" id="dvAmb">${MK.Visual.AMBIENTES.map(a=>`<button class="chip" type="button" data-k="${a}" aria-pressed="${(st.amb||[]).some(x=>x.tipo===a)}">${a.replace('_',' ')}</button>`).join('')}</div>
   <p class="label">Orientación de las notas</p><div class="chips" id="dvOr"><button class="chip" type="button" data-k="vertical" aria-pressed="${(st.orient||'vertical')==='vertical'}">Vertical</button><button class="chip" type="button" data-k="horizontal" aria-pressed="${st.orient==='horizontal'}">Horizontal</button></div>
@@ -4587,7 +4609,7 @@ if(globalThis.MK_DEV)(function(){
   const lp=$('#dvLoop');if(lp)lp.onchange=()=>{if(st.vbg){st.vbg.bucle=lp.checked;markDirty()}};
   const off=$('#dvVidOff');if(off)off.onclick=()=>{st.vbg=null;$('#dvVidCtl').hidden=true;$('#dvVidInfo').textContent='Sin vídeo.';markDirty()};
   $('#dvCmp').onclick=comparar;
-  $('#dvKit').onclick=()=>kitAbrir();$('#dvBanco').onclick=()=>bancoAbrir();
+  $('#dvKit').onclick=()=>kitAbrir();{const b=$('#dvBanco');if(b)b.onclick=()=>bancoAbrir()}
  }
  function markDirty(){if(CURRENT&&CURRENT.id){dirty=true;setSaveState('Cambios sin guardar');markDirtyAuto()}}
  /* compara, fotograma a fotograma, la vista previa (motor visual en vivo) con el vídeo exportado */
