@@ -268,7 +268,7 @@ div.li{cursor:default}
         <section class="view" id="v-home">
           <div><p class="hello">¿Qué vas a tocar hoy?</p><p class="sub">Elige cómo quieres grabar tu piano.</p></div>
           <a class="banner" id="learnDoor" href="aprender/" style="text-decoration:none;color:inherit;border-color:rgba(232,194,122,.45);background:linear-gradient(135deg,rgba(142,43,43,.35),rgba(232,194,122,.12))"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="#e8c27a" stroke-width="1.8" stroke-linejoin="round"><path d="M9 4l6 2 6-2v16l-6 2-6-2-6 2V6z"/><path d="M9 4v16M15 6v16"/></svg><span><b>Aprender música</b> <small style="font-size:10px;padding:1px 6px;border-radius:6px;background:#e8c27a;color:#2b1d08;font-weight:800">BETA</small><br><small>Un viaje por los mundos de la música, empezando en Florencia</small></span></a>
-          <button class="banner" type="button" id="startSetup"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="#f2c14e" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3.5"/></svg><span><b>Primera vez: conoce tu piano</b><span id="setupSub">Opcional: rápida (2 min) o completa (6 min). La app aprende cómo suena tu piano.</span></span></button>
+          <button class="banner" type="button" id="startSetup"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="#f2c14e" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3.5"/></svg><span><b>Primera vez: conoce tu piano</b><span id="setupSub">Opcional: rápida (2 min, recomendada) o completa (6 min). La app aprende cómo suena tu piano.</span></span></button>
           <button class="mode" data-rec="audio" type="button">
             <span class="ic"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span>
             <span><h3>Escuchar el piano</h3><p>Graba solo el sonido. Rápido, sin trípode, desde cualquier sitio.</p><span class="badge warn">Precisión aproximada</span></span>
@@ -279,7 +279,7 @@ div.li{cursor:default}
           </button>
           <div class="row-btns">
             <button class="ghost" type="button" data-toast="En la app podrás importar un audio, un vídeo o una nota de voz.">Importar<small>Audio, vídeo o nota de voz</small></button>
-            <button class="ghost" type="button" data-sheet="calib">Calibrar mi piano<small>Opcional · rápida (2 min) o completa (6 min)</small></button>
+            <button class="ghost" type="button" data-sheet="calib">Calibrar mi piano<small>Opcional · rápida (2 min, recomendada) o completa</small></button>
           </div>
           <p class="label">Mis piezas</p>
           <button class="piece" type="button" id="exPiece"><canvas id="thumb" width="112" height="112"></canvas><span><b>Prueba piano acústico</b><span>12 s · 72 notas · ejemplo</span></span></button>
@@ -1161,7 +1161,7 @@ self.onmessage=async e=>{
     }else if(d.tipo==='convertir'){
       const x=new Float32Array(d.x);
       const r=await bpInfer(x,p=>self.postMessage({tipo:'progreso',id:d.id,p}));
-      self.postMessage({tipo:'hecho',id:d.id,notas:bpNotes(r.frames,r.onsets)});
+      const u=d.u||{};self.postMessage({tipo:'hecho',id:d.id,notas:bpNotes(r.frames,r.onsets,u.on,u.fr,u.min,u.tol)});
     }
   }catch(err){self.postMessage({tipo:'error',id:d.id,msg:String(err&&err.message||err)})}
 };`;
@@ -1193,7 +1193,7 @@ self.onmessage=async e=>{
   }
 
   /* x22: Float32Array a 22.050 Hz · devuelve las notas en bruto de Basic Pitch ({s,e,p,amp}) */
-  async function convertir(fuentes, x22, onp, vigilanteMs) {
+  async function convertir(fuentes, x22, onp, vigilanteMs, umbrales) {
     const be = await iniciar(fuentes);
     if (be !== 'webgl') throw new Error('el Worker no tiene aceleración gráfica (backend: ' + be + ')');
     const id = ++nId, copia = x22.slice().buffer;
@@ -1201,7 +1201,7 @@ self.onmessage=async e=>{
       /* vigilante: si el Worker no avanza en 20 s, se cierra y la app convierte en la página (nunca se queda colgada) */
       let vig = null; const rearmar = () => { clearTimeout(vig); vig = setTimeout(() => { delete pendientes[id]; reiniciar(); ko(new Error('el Worker dejó de avanzar')); }, vigilanteMs || 20000); };
       pendientes[id] = { ok: r => { clearTimeout(vig); ok(r); }, ko: e => { clearTimeout(vig); ko(e); }, onp: p => { rearmar(); onp && onp(p); } };
-      rearmar(); worker.postMessage({ tipo: 'convertir', id, x: copia }, [copia]);
+      rearmar(); worker.postMessage({ tipo: 'convertir', id, x: copia, u: umbrales || null }, [copia]);
     });
   }
 
@@ -1582,9 +1582,15 @@ self.onmessage=async e=>{
       recorte: { activa: true, margen: .06 },                      // cortar una nota cuando vuelve a sonar la misma tecla
       duracion: { activa: true, min: .06, max: 2.5 },              // duración mínima y máxima
       dudosa: { activa: true, umbral: 60 },                        // marcar como dudosa por intensidad baja
-      armonico: { activa: false, modo: 'dudosa', razon: .5, ventana: .1 }   // (T8, apagada) nota fantasma 8.ª/12.ª/15.ª por encima de otra más fuerte
+      armonico: { activa: false, modo: 'dudosa', razon: .5, ventana: .1 },  // (T8, apagada) nota fantasma 8.ª/12.ª/15.ª por encima de otra más fuerte
+      octavaIA: { activa: false, dudosa: .5, quitar: .9 }          // (T9) usa la probabilidad de falsa octava (MK.Precision): quitar solo si es casi seguro
     }
   };
+
+  /* (T9) reglas nuevas para las transcripciones nuevas: repeticiones de hasta 0,1 s y falsas octavas por probabilidad.
+     Las transcripciones guardadas siguen con «piano-actual», así su lista de descartadas no cambia. */
+  PERFILES['piano-t9'] = JSON.parse(JSON.stringify(PERFILES['piano-actual']));
+  Object.assign(PERFILES['piano-t9'], { nombre: 'Piano (reglas T9)', repeticion: { activa: true, ventana: .1, factor: 1.2 }, octavaIA: { activa: true, dudosa: .5, quitar: .9 } });
 
   function copiar(o) { return JSON.parse(JSON.stringify(o)); }
   /* perfil con cambios: perfil('piano-actual', { eco: { activa: false } }) */
@@ -1594,7 +1600,7 @@ self.onmessage=async e=>{
     P = P || PERFILES['piano-actual'];
     const anot = raw.map(() => ({ estado: 'conservada', regla: null, motivo: null }));
     // 1. intensidad (0–127) y orden por inicio (estable, como mkClean)
-    const ns = raw.map((n, i) => ({ i, s: Math.max(0, n.s), e: n.e, p: n.p, v: Math.max(1, Math.min(127, Math.round(n.amp * 127))) })).sort((a, b) => a.s - b.s);
+    const ns = raw.map((n, i) => ({ i, s: Math.max(0, n.s), e: n.e, p: n.p, v: Math.max(1, Math.min(127, Math.round(n.amp * 127))), fo: n.fo, foDe: n.foDe })).sort((a, b) => a.s - b.s);
     const kept = [], last = {};
     for (const n of ns) {
       if (P.intensidad.activa && n.v < P.intensidad.min) { anot[n.i] = { estado: 'descartada', regla: 'intensidad', motivo: `intensidad ${n.v} (mínimo ${P.intensidad.min})` }; continue; }
@@ -1612,6 +1618,14 @@ self.onmessage=async e=>{
         if (!f) return;
         if (P.armonico.modo === 'quitar') { fuera.add(n); anot[n.i] = { estado: 'descartada', regla: 'armonico', motivo: `posible armónico de ${f.p} (${n.v} frente a ${f.v})`, a: f.i }; }
         else { n.armonico = true; anot[n.i] = { estado: 'conservada', regla: 'armonico', motivo: `posible armónico de ${f.p}: marcada como dudosa`, a: f.i }; } });
+      for (let k = kept.length - 1; k >= 0; k--) if (fuera.has(kept[k])) kept.splice(k, 1);
+    }
+    // 1c. (T9) falsas octavas por probabilidad: quitar solo si es casi seguro; si hay duda, marcar
+    if (P.octavaIA && P.octavaIA.activa) {
+      const fuera = new Set(), NOM = ['Do', 'Do#', 'Re', 'Re#', 'Mi', 'Fa', 'Fa#', 'Sol', 'Sol#', 'La', 'La#', 'Si'], nom = p => NOM[p % 12] + (Math.floor(p / 12) - 1);
+      kept.forEach(n => { if (n.fo == null || n.fo < P.octavaIA.dudosa) return; const g = raw[n.foDe], pg = g ? g.p : n.p - 12, pct = Math.round(n.fo * 100);
+        if (n.fo >= P.octavaIA.quitar) { fuera.add(n); anot[n.i] = { estado: 'descartada', regla: 'armonico', motivo: `probable armónico de ${nom(pg)} (${pct} %)`, a: n.foDe }; }
+        else { n.armonico = true; anot[n.i] = { estado: 'conservada', regla: 'armonico', motivo: `posible armónico de ${nom(pg)} (${pct} %): marcada como dudosa`, a: n.foDe }; } });
       for (let k = kept.length - 1; k >= 0; k--) if (fuera.has(kept[k])) kept.splice(k, 1);
     }
     // 2. manos por altura (ventana ±1 s)
@@ -1637,11 +1651,103 @@ self.onmessage=async e=>{
   function resumen(anot) { const r = { conservadas: 0, unidas: 0, descartadas: 0, porRegla: {} }; anot.forEach(a => { if (a.estado === 'conservada') r.conservadas++; else if (a.estado === 'unida') r.unidas++; else r.descartadas++; if (a.regla) r.porRegla[a.regla] = (r.porRegla[a.regla] || 0) + 1; }); return r; }
 
   /* transcripción original compacta para guardarla en el proyecto (≈ 40 bytes por nota) */
-  function compactar(raw) { return raw.map(n => [+n.s.toFixed(3), +n.e.toFixed(3), n.p, +n.amp.toFixed(3), n.conf != null ? +n.conf.toFixed(3) : null]); }
-  function expandir(c) { return (c || []).map(a => ({ s: a[0], e: a[1], p: a[2], amp: a[3], conf: a[4] })); }
+  function compactar(raw) { return raw.map(n => { const a = [+n.s.toFixed(3), +n.e.toFixed(3), n.p, +n.amp.toFixed(3), n.conf != null ? +n.conf.toFixed(3) : null]; if (n.fo != null) a.push(+n.fo.toFixed(3), n.foDe); return a; }); }
+  function expandir(c) { return (c || []).map(a => a.length > 5 ? { s: a[0], e: a[1], p: a[2], amp: a[3], conf: a[4], fo: a[5], foDe: a[6] } : { s: a[0], e: a[1], p: a[2], amp: a[3], conf: a[4] }); }
 
   MK.Limpieza = { PERFILES, perfil, aplicar, resumen, compactar, expandir };
   if (typeof module !== 'undefined') module.exports = MK.Limpieza;
+})();
+
+/* ==== nucleo/precision.js ==== */
+/* Mont Keys · Precisión de la transcripción (Fase 3 · T9).
+   1. Armónicos: para cada nota que la IA ve 1 o 2 octavas por encima de otra que empieza a la vez, estima la
+      probabilidad de que sea una FALSA octava (un armónico de la nota grave) y no una octava tocada a propósito.
+      Combina intensidad relativa, fuerza del ataque, duración y contenido espectral de la grabación, corregido con
+      el armónico medido en la calibración (paso «La central»). No borra nada: la limpieza decide con la probabilidad.
+   2. Entorno: compara el ruido de fondo de una grabación nueva con el del perfil activo.
+   Sin dependencias: funciona en Node (pruebas) y en el navegador. Todo se calcula en el dispositivo. */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis, MK = G.MK = G.MK || {};
+
+  /* ---------- espectro ---------- */
+  function fft(re, im) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let len = 2; len <= n; len <<= 1) {
+      const a = -2 * Math.PI / len, wr = Math.cos(a), wi = Math.sin(a);
+      for (let i = 0; i < n; i += len) { let cr = 1, ci = 0; for (let j = 0; j < len / 2; j++) { const k = i + j, l = k + len / 2, vr = re[l] * cr - im[l] * ci, vi = re[l] * ci + im[l] * cr; re[l] = re[k] - vr; im[l] = im[k] - vi; re[k] += vr; im[k] += vi; const t = cr * wr - ci * wi; ci = cr * wi + ci * wr; cr = t; } }
+    }
+  }
+  const N_FFT = 8192, hz = p => 440 * Math.pow(2, (p - 69) / 12);
+  /* magnitud del espectro justo después de t0 (ventana de 0,37 s a 22 kHz) */
+  function espectro(x, sr, t0) {
+    const s = Math.max(0, Math.floor((t0 + .04) * sr)), L = Math.min(N_FFT, x.length - s); if (L < 1024) return null;
+    const re = new Float64Array(N_FFT), im = new Float64Array(N_FFT);
+    for (let i = 0; i < L; i++) re[i] = x[s + i] * (.5 - .5 * Math.cos(2 * Math.PI * i / L));
+    fft(re, im); return k => Math.hypot(re[k], im[k]);
+  }
+  function banda(E, f, sr) { const k0 = Math.floor(f * Math.pow(2, -.4 / 12) * N_FFT / sr), k1 = Math.ceil(f * Math.pow(2, .4 / 12) * N_FFT / sr); let m = 0; for (let k = Math.max(1, k0); k <= Math.min(N_FFT / 2 - 1, k1); k++) m = Math.max(m, E(k)); return m; }
+  /* dB de la octava (o doble octava) frente a la fundamental de la nota grave, en la grabación */
+  function relacionEspectral(x, sr, t0, pGrave, pAguda) {
+    if (!x || hz(pAguda) > sr / 2 - 200) return null; const E = espectro(x, sr, t0); if (!E) return null;
+    const a = banda(E, hz(pGrave), sr), b = banda(E, hz(pAguda), sr); return a > 0 ? 20 * Math.log10((b + 1e-12) / a) : null;
+  }
+  /* armónico de una nota sola, medido en la calibración (paso «La central»: La4 → La5) */
+  function armonicoCalibrado(x, sr, t0) { return relacionEspectral(x, sr, t0 == null ? .5 : t0, 69, 81); }
+
+  /* ---------- 1. falsas octavas ----------
+     Modelo logístico ajustado SOLO con el grupo de diseño del banco (material simulado); el grupo de evaluación no se usó.
+     Rasgos: razón de intensidad (aguda/grave), fuerza del ataque de la aguda, diferencia de ataques, razón de duraciones
+     y relación espectral (dB, menos el armónico calibrado del piano si lo hay). */
+  const MODELO = { version: 1, ref_dB: -6,
+    w: [6.52, -5.379, -4.756, -5.329, .354, -1.395],        // sin calibración
+    wCal: [7.981, -5.46, -4.666, -5.569, .277, -.697] };    // con el armónico calibrado del piano
+  function rasgos(n, m, rel) { return [1, n.amp / m.amp, n.conf ?? .7, (n.conf ?? .7) - (m.conf ?? .7), Math.min(2, (n.e - n.s) / Math.max(.02, m.e - m.s)), rel == null ? 0 : (rel - MODELO.ref_dB) / 10]; }
+  function probabilidad(x, calibrado) { const w = calibrado ? MODELO.wCal : MODELO.w; let z = 0; for (let i = 0; i < x.length; i++) z += x[i] * w[i]; return 1 / (1 + Math.exp(-z)); }
+  /* raw: notas de la IA {s,e,p,amp,conf}. o: { x, sr (audio a 22 kHz, opcional), perfil }. Devuelve un array paralelo:
+     null (no es candidata) o { prob, de: índice de la nota grave, intervalo } */
+  function armonicos(raw, o) {
+    o = o || {}; const cal = o.perfil && o.perfil.medidas && o.perfil.medidas.armonicoLa4_dB;
+    return raw.map((n, i) => {
+      let mejor = null;
+      for (let j = 0; j < raw.length; j++) {
+        const m = raw[j], iv = n.p - m.p; if (j === i || (iv !== 12 && iv !== 24) || Math.abs(n.s - m.s) >= .1 || m.amp < n.amp * .8) continue;
+        if (!mejor || m.amp > raw[mejor.de].amp) mejor = { de: j, intervalo: iv };
+      }
+      if (!mejor) return null;
+      const m = raw[mejor.de]; let rel = o.x ? relacionEspectral(o.x, o.sr || 22050, Math.min(n.s, m.s), m.p, n.p) : null;
+      if (rel != null && cal != null) rel = rel - cal + MODELO.ref_dB;      // corrige por cómo suena el armónico en ESTE piano
+      mejor.prob = +probabilidad(rasgos(n, m, rel), rel != null && cal != null).toFixed(3); mejor.espectral = rel == null ? null : +rel.toFixed(1);
+      return mejor;
+    });
+  }
+  /* añade a cada nota de la IA su probabilidad de falsa octava (campo fo), sin tocar lo demás */
+  function marcar(raw, o) { const A = armonicos(raw, o); return raw.map((n, i) => A[i] ? Object.assign({}, n, { fo: A[i].prob, foDe: A[i].de }) : n); }
+
+  /* ---------- 2. entorno ---------- */
+  /* ruido de fondo de una grabación: el 5 % de ventanas de 46 ms más silenciosas (dB, mínimo −120) */
+  function ruidoDeFondo(x, sr) {
+    const h = Math.max(64, Math.round(sr * .046)), L = [];
+    for (let i = 0; i + h <= x.length; i += h) { let s = 0; for (let j = i; j < i + h; j++) s += x[j] * x[j]; L.push(10 * Math.log10(s / h + 1e-12)); }
+    if (!L.length) return null; L.sort((a, b) => a - b); return Math.max(-120, +L[Math.floor(L.length * .05)].toFixed(1));
+  }
+  const PISO = -90;                     // por debajo de esto, «silencio»: las diferencias no importan
+  /* ¿la grabación nueva se hizo en un entorno distinto al del perfil? Solo sugiere; nunca obliga. */
+  function entorno(x, sr, perfil, o) {
+    o = o || {}; const lim = o.umbral_dB || 10, M = perfil && perfil.medidas;
+    const r = ruidoDeFondo(x, sr); if (r == null || !M || M.ruido_dB == null) return { ruido_dB: r, cambio: false };
+    const a = Math.max(PISO, r), b = Math.max(PISO, M.ruido_dB), d = +(a - b).toFixed(1);
+    return { ruido_dB: r, perfil_dB: M.ruido_dB, diferencia_dB: d, cambio: Math.abs(d) >= lim, sentido: d > 0 ? 'mas-ruido' : 'menos-ruido' };
+  }
+  /* ---------- 3. umbrales de Basic Pitch ----------
+     T9 (banco simulado, grupo de evaluación): ataque 0,6 · continuidad 0,25 · duración mínima 5 fotogramas (58 ms).
+     Con ruido de fondo (> −65 dB) la continuidad vuelve a 0,3. «anterior» = los de siempre (hasta 2026.12.10.7). */
+  const UMBRALES = { anterior: { on: .5, fr: .3, min: 11, tol: 11 }, t9: { on: .6, fr: .25, min: 5, tol: 11 }, ruido: { fr: .3 }, ruidoLimite_dB: -65 };
+  function umbrales(x, sr) { const r = x ? ruidoDeFondo(x, sr || 22050) : null; return Object.assign({}, UMBRALES.t9, r != null && r > UMBRALES.ruidoLimite_dB ? UMBRALES.ruido : {}, { ruido_dB: r }); }
+  const AVISO_ENTORNO = 'El entorno parece haber cambiado. Puedes recalibrar tu instrumento o continuar en modo general.';
+
+  MK.Precision = { UMBRALES, umbrales, MODELO, rasgos, probabilidad, relacionEspectral, armonicoCalibrado, armonicos, marcar, ruidoDeFondo, entorno, AVISO_ENTORNO, espectro, banda };
+  if (typeof module !== 'undefined') module.exports = MK.Precision;
 })();
 
 /* ==== nucleo/perfiles.js ==== */
@@ -1706,7 +1812,8 @@ self.onmessage=async e=>{
     out.pico_dB = r1(Math.max(...e));
     const gs = golpes(env, umbral);
     if (id === 'dinamica' && gs.length >= 3) { const top = [...gs].sort((a, b) => b.pico - a.pico).slice(0, 3); out.rango_dB = r1(Math.max(...top.map(g => g.pico)) - Math.min(...top.map(g => g.pico))); }
-    if (id === 'la4') { const f = frecuencia(x, sr, gs.length ? gs[0].t : .5, 69); if (f) out.afinacion_cents = Math.round(1200 * Math.log2(f / 440)); }
+    if (id === 'la4') { const t0 = gs.length ? gs[0].t : .5, f = frecuencia(x, sr, t0, 69); if (f) out.afinacion_cents = Math.round(1200 * Math.log2(f / 440));
+      if (MK.Precision) { const h = MK.Precision.armonicoCalibrado(x, sr, t0); if (h != null) out.armonicoLa4_dB = r1(h); } }
     if (id === 'pedal') { let mi = 0; for (let i = 0; i < e.length; i++) if (e[i] > e[mi]) mi = i; const obj = Math.max(e[mi] - 40, (ruidoDb ?? -90) + 4); let j = mi; while (j < e.length && e[j] > obj) j++; out.decaimiento_s = r2((j - mi) / env.fps); }
     return out;
   }
@@ -1724,7 +1831,7 @@ self.onmessage=async e=>{
     const s0 = sig('silencio'); if (s0) M.ruido_dB = s0.ruido_dB ?? null;
     if (T.silencio && T.silencio.raw) M.falsasRuido = { n: T.silencio.raw.length, ampMax: T.silencio.raw.length ? Math.round(Math.max(...T.silencio.raw.map(n => n.amp)) * 127) : 0 };
     const sd = sig('dinamica') || sig('nivel'); if (sd) { M.pico_dB = sd.pico_dB ?? null; if (sd.rango_dB != null) M.rango_dB = sd.rango_dB; }
-    const sl = sig('la4'); if (sl && sl.afinacion_cents != null) M.afinacion_cents = sl.afinacion_cents;
+    const sl = sig('la4'); if (sl && sl.afinacion_cents != null) M.afinacion_cents = sl.afinacion_cents; if (sl && sl.armonicoLa4_dB != null) M.armonicoLa4_dB = sl.armonicoLa4_dB;
     const sp = sig('pedal'); if (sp && sp.decaimiento_s != null) M.decaimiento_s = sp.decaimiento_s;
     // ataques: con qué intensidad detecta la IA el golpe muy suave, el medio y el fuerte (se tocan en ese orden)
     if (T.dinamica && T.dinamica.raw && T.dinamica.teclas) {
@@ -1802,7 +1909,7 @@ self.onmessage=async e=>{
     return Object.assign(crear({ nombre: p.nombre, tipo: p.tipo, micro: p.micro, teclas: p.teclas, medidas: M, fecha: p.creado }), { id: p.id || undefined, antiguo: true });
   }
   /* reglas de limpieza para un perfil (o las generales si no hay) */
-  function reglas(perfil) { return MK.Limpieza.perfil(GENERAL, perfil && perfil.ajustes ? perfil.ajustes : null); }
+  function reglas(perfil, base) { return MK.Limpieza.perfil(base || GENERAL, perfil && perfil.ajustes ? perfil.ajustes : null); }
   /* descripción legible de un perfil, para la interfaz */
   function describir(p) {
     const M = (p && p.medidas) || {}, L = [];
@@ -3861,10 +3968,10 @@ const W_STEPS=[
    why:'Mide cuánto tarda el sonido en apagarse en tu sala, para no confundir resonancia con notas nuevas.'},
   {id:'fin',kind:'fin',title:'Resumen'}
 ];
-const W={i:0,sid:null,res:{},profile:{name:'',type:'vertical',mic:'movil'},modo:'completa',recal:null,db:null,assets:null,ready:false};
+const W={i:0,sid:null,res:{},profile:{name:'',type:'vertical',mic:'movil'},modo:'rapida',recal:null,db:null,assets:null,ready:false};
 /* T8: la calibración rápida usa solo algunos pasos */
 function WS(){if(W.modo!=='rapida'||typeof MK==='undefined'||!MK.Perfiles)return W_STEPS;const q=MK.Perfiles.PASOS.rapida;return W_STEPS.filter(s=>s.kind==='perfil'||s.kind==='colocar'||s.kind==='fin'||q.includes(s.id))}
-try{const saved=JSON.parse(localStorage.getItem('mk_setup')||'null');if(saved&&saved.sid){W.sid=saved.sid;W.i=saved.i||0;W.profile=saved.profile||W.profile;W.res=saved.res||{};W.modo=saved.modo||'completa';W.recal=saved.recal||null}}catch(e){}
+try{const saved=JSON.parse(localStorage.getItem('mk_setup')||'null');if(saved&&saved.sid){W.sid=saved.sid;W.i=saved.i||0;W.profile=saved.profile||W.profile;W.res=saved.res||{};W.modo=saved.modo||'rapida';W.recal=saved.recal||null}}catch(e){}
 function wSave(){try{localStorage.setItem('mk_setup',JSON.stringify({sid:W.sid,i:W.i,profile:W.profile,res:W.res,modo:W.modo,recal:W.recal}))}catch(e){}}
 (async()=>{try{W.db=await window.claude?.use?.('db')}catch(e){}try{W.assets=await window.claude?.use?.('assets')}catch(e){}W.ready=true;if(!$('#v-setup').hidden)wRender()})();
 const KEY_RANGES={88:[21,108],76:[28,103],73:[28,100],61:[36,96],49:[36,84]};
@@ -3872,7 +3979,7 @@ function applyKeys(){const st6=W_STEPS.find(x=>x.id==='las');if(!st6)return;cons
   if(r){st6.keys=[21,33,45,57,69,81,93,105].filter(p=>p>=r[0]&&p<=r[1]);st6.lo=r[0];st6.hi=r[1];st6.expectN=st6.keys.length;st6.anyN=false;st6.inst=`Toca <b>los ${st6.keys.length} La de tu teclado</b>, del más grave al más agudo, uno por uno.`}
   else{st6.keys=[21,33,45,57,69,81,93,105];st6.lo=21;st6.hi=108;st6.expectN=null;st6.anyN=true;st6.inst='Toca <b>todos los La que tenga tu teclado</b>, del más grave al más agudo, uno por uno. Si tu piano no llega a alguno de los marcados, sáltalo.'}}
 applyKeys();
-function bannerSub(){const n=Object.keys(W.res).length;$('#setupSub').textContent=n?`${n} pasos hechos. Toca para continuar.`:'Opcional: rápida (2 min) o completa (6 min). La app aprende cómo suena tu piano.'}
+function bannerSub(){const n=Object.keys(W.res).length;$('#setupSub').textContent=n?`${n} pasos hechos. Toca para continuar.`:'Opcional: rápida (2 min, recomendada) o completa (6 min). La app aprende cómo suena tu piano.'}
 bannerSub();
 $('#startSetup').onclick=()=>{$$('.view').forEach(x=>x.hidden=x.id!=='v-setup');$('#screen').classList.add('wiz');if(st.playing)stopAll();wRender()};
 function wExit(){$('#screen').classList.remove('wiz');go('home');bannerSub();metStop()}
@@ -4008,7 +4115,7 @@ function wRender(){
     <label class="label" for="wType">Tipo de piano</label><select class="sel" id="wType"><option value="vertical">Vertical (de pared)</option><option value="cola">De cola</option><option value="digital">Digital</option><option value="teclado">Teclado</option></select>
     <label class="label" for="wKeys">Número de teclas</label><select class="sel" id="wKeys"><option value="88">88 teclas (piano completo, la mayoría de acústicos)</option><option value="76">76 teclas</option><option value="73">73 teclas</option><option value="61">61 teclas (muchos digitales y teclados)</option><option value="49">49 teclas</option><option value="0">No lo sé</option></select>
     <p class="hint">Para contarlas rápido: cuenta los grupos de 2 teclas negras y multiplica. 88 teclas tienen 7 grupos completos más algunas sueltas; 61 teclas tienen 5.</p>
-    <label class="label" for="wModo">Calibración</label><select class="sel" id="wModo"><option value="completa">Completa · unos 6 minutos · 10 grabaciones (la más precisa)</option><option value="rapida">Rápida · unos 2 minutos · 4 grabaciones</option></select>
+    <label class="label" for="wModo">Calibración</label><select class="sel" id="wModo"><option value="rapida">Rápida · unos 2 minutos · 4 grabaciones (recomendada)</option><option value="completa">Completa · unos 6 minutos · 10 grabaciones</option></select>
     <p class="hint">La rápida mide el ruido, la afinación, cómo oye la IA tus teclas y tus ataques. La completa añade octavas, graves, acordes y pedal.</p>
     <label class="label" for="wMic">Micrófono</label><select class="sel" id="wMic"><option value="movil">El del móvil</option><option value="externo">Micrófono externo</option></select>
     <p class="hint">${W.db&&W.assets?'Las grabaciones se guardan en tu dispositivo para conocer tu piano.':W.ready?'<span style="color:var(--warn)">Este navegador no permite guardar aquí (¿modo privado?). Ábrela en una ventana normal para guardar las grabaciones.</span>':'Conectando…'}</p>`+nav('Empezar',false)}
@@ -4054,7 +4161,7 @@ function wWire(step){
   const back=$('#wBack');if(back)back.onclick=()=>W.i?go2(-1):wExit();
   const skip=$('#wSkip');if(skip)skip.onclick=()=>go2(1);
   const next=$('#wNext');
-  if(step.kind==='perfil'){$('#wType').value=W.profile.type;$('#wKeys').value=String(W.profile.keys??88);$('#wMic').value=W.profile.mic;$('#wModo').value=W.modo||'completa';next.onclick=async()=>{W.profile={name:$('#wName').value.trim(),type:$('#wType').value,mic:$('#wMic').value,keys:+$('#wKeys').value};W.modo=$('#wModo').value;applyKeys();if(!W.sid){W.sid='s'+Date.now().toString(36)}wSave();wSessionDoc();go2(1)}}
+  if(step.kind==='perfil'){$('#wType').value=W.profile.type;$('#wKeys').value=String(W.profile.keys??88);$('#wMic').value=W.profile.mic;$('#wModo').value=W.modo||'rapida';next.onclick=async()=>{W.profile={name:$('#wName').value.trim(),type:$('#wType').value,mic:$('#wMic').value,keys:+$('#wKeys').value};W.modo=$('#wModo').value;applyKeys();if(!W.sid){W.sid='s'+Date.now().toString(36)}wSave();wSessionDoc();go2(1)}}
   else if(next)next.onclick=()=>go2(1);
   const mini=$('#wMini');if(mini)requestAnimationFrame(()=>drawMini(mini,step.keys,step.lo,step.hi));
   if(W.res[step.id]&&$('#wWave'))requestAnimationFrame(()=>drawWave($('#wWave'),W.res[step.id].r));
@@ -4064,7 +4171,7 @@ function wWire(step){
     const prev=W.res[step.id]?.count||0;const r=await wStore(step,{archivos:fs.map(f=>({nombre:f.name,tipo:f.type,bytes:f.size})),cantidad:prev+fs.length},fs.map(f=>[f,f.type==='application/pdf'?'application/pdf':(['image/jpeg','image/png','image/webp','image/gif'].includes(f.type)?f.type:'image/jpeg')]));
     W.res[step.id]={count:prev+fs.length,saved:r.ok};wSave();out.innerHTML=`<p class="saved ${r.ok?'ok':''}">${r.ok?'✓ ':''}${r.msg}</p>`};$('#wPhoto').onchange=h;$('#wPhoto2').onchange=h}
   if(step.kind==='metro'){recMetroUI();next.onclick=()=>{W.res.metro={bpm:st.recBpm,compas:st.meter,saved:false};wSave();if(W.db&&W.sid)W.db.doc(`sesiones/${W.sid}/pasos/${String(W.i).padStart(2,'0')}-metro`).set({paso:'metro',bpm:st.recBpm,compas:st.meter,guardado:new Date().toISOString()}).catch(()=>{});go2(1)}}
-  if(step.kind==='fin'){$('#wDone').onclick=async()=>{$('#wDone').disabled=true;await savePiano();wExit()};$('#wRestart').onclick=()=>{W.sid=null;W.res={};W.i=0;W.recal=null;W.modo='completa';W.profile={name:'',type:'vertical',mic:'movil'};wSave();wRender()}}
+  if(step.kind==='fin'){$('#wDone').onclick=async()=>{$('#wDone').disabled=true;await savePiano();wExit()};$('#wRestart').onclick=()=>{W.sid=null;W.res={};W.i=0;W.recal=null;W.modo='rapida';W.profile={name:'',type:'vertical',mic:'movil'};wSave();wRender()}}
 }
 function wLiveAsk(f,out){
   out.innerHTML='<div class="verdict warn">Tu móvil guardó la grabación en un formato que no puedo abrir directamente (por ejemplo .MOV del iPhone). Toca el botón y lo leo reproduciéndolo en silencio. Tarda lo mismo que dura la grabación.</div><button class="cta" type="button" id="wLive">Leer el sonido</button><div class="bar" id="wLB" hidden><i id="wLF"></i></div><p class="saved" id="wLT"></p>';
@@ -4185,13 +4292,22 @@ function bpFuentes(){const bin=atob(BP_W),u=new Uint8Array(bin.length);for(let i
 /* autoprueba del Worker cuando la app está tranquila (4 s después de abrirla, con la pestaña visible) */
 /* en el iPhone no se prueba al abrir: cargar TensorFlow y el modelo en segundo plano ocupa mucha memoria y coincidía con las exportaciones */
 if(!IS_IOS)setTimeout(function probarWorker(){if(document.hidden){setTimeout(probarWorker,4000);return}if(typeof MK!=='undefined'&&MK.Transcripcion)MK.Transcripcion.autoprueba(bpFuentes()).then(ok=>{if(!ok)BP_WORKER_OFF=true})},4000);
+/* T9: umbrales de Basic Pitch según la grabación, probabilidad de falsa octava y aviso discreto si el entorno cambió */
+let T9_AVISADO=false;
+function umbralesT9(x22){try{return typeof MK!=='undefined'&&MK.Precision?MK.Precision.umbrales(x22,22050):null}catch(e){return null}}
+function prepT9(raw,x22,u){if(typeof MK==='undefined'||!MK.Precision)return raw;let out=raw;try{out=MK.Precision.marcar(raw,{x:x22,sr:22050,perfil:perfilActivo()})}catch(e){}
+ out.mkT9={umbrales:u?{on:u.on,fr:u.fr,min:u.min,tol:u.tol}:null,ruido_dB:u?u.ruido_dB:null};
+ try{const pf=perfilActivo();if(pf){const en=MK.Precision.entorno(x22,22050,pf);out.mkT9.entorno=en;if(en.cambio&&!T9_AVISADO){T9_AVISADO=true;setTimeout(()=>toast(MK.Precision.AVISO_ENTORNO),1800)}}}catch(e){}
+ return out}
+const bpU=u=>u?[u.on,u.fr,u.min,u.tol]:[];
 async function convertAudio(x22,onp){
-  if(!BP_WORKER_OFF&&typeof MK!=='undefined'&&MK.Transcripcion&&(MK.Transcripcion.estadoPrueba==='ok'||(IS_IOS&&MK.Transcripcion.estadoPrueba==='sin probar'))){try{const raw=await MK.Transcripcion.convertir(bpFuentes(),x22,onp);BP_ULTIMO_MOTOR='worker';if(IS_IOS)MK.Transcripcion.reiniciar();return limpiarConOriginal(raw)}catch(e){BP_WORKER_OFF=true;if(IS_IOS)MK.Transcripcion.reiniciar();console.warn('Conversión en segundo plano no disponible:',e&&e.message)}}
-  const {frames,onsets}=await bpInfer(x22,onp);BP_ULTIMO_MOTOR='pagina';return limpiarConOriginal(bpNotes(frames,onsets))}
+  const u=umbralesT9(x22);
+  if(!BP_WORKER_OFF&&typeof MK!=='undefined'&&MK.Transcripcion&&(MK.Transcripcion.estadoPrueba==='ok'||(IS_IOS&&MK.Transcripcion.estadoPrueba==='sin probar'))){try{const raw=await MK.Transcripcion.convertir(bpFuentes(),x22,onp,undefined,u);BP_ULTIMO_MOTOR='worker';if(IS_IOS)MK.Transcripcion.reiniciar();return limpiarConOriginal(prepT9(raw,x22,u))}catch(e){BP_WORKER_OFF=true;if(IS_IOS)MK.Transcripcion.reiniciar();console.warn('Conversión en segundo plano no disponible:',e&&e.message)}}
+  const {frames,onsets}=await bpInfer(x22,onp);BP_ULTIMO_MOTOR='pagina';return limpiarConOriginal(prepT9(bpNotes(frames,onsets,...bpU(u)),x22,u))}
 /* T2: la limpieza se hace con reglas modulares (idéntico resultado a mkClean, comprobado) y se conserva la transcripción
    original del modelo para poder recuperar notas descartadas y volver atrás */
-function limpiarConOriginal(raw){if(typeof MK==='undefined'||!MK.Limpieza)return mkClean(raw);const R=MK.Limpieza.aplicar(raw,reglasActivas());const out=R.notas;out.original=raw;return out}
-function registroTranscripcion(raw,o){return {pista:(o&&o.pista)||'piano',mano:(o&&o.mano)||null,desplazamiento:+((o&&o.desplazamiento)||0).toFixed(3),perfil:'piano-actual',...datosPerfilTr(),modelo:'basic-pitch',fecha:new Date().toISOString(),notas:MK.Limpieza.compactar(raw),recuperadas:[]}}
+function limpiarConOriginal(raw){if(typeof MK==='undefined'||!MK.Limpieza)return mkClean(raw);const R=MK.Limpieza.aplicar(raw,reglasActivas(raw.mkT9?'piano-t9':undefined));const out=R.notas;out.original=raw;return out}
+function registroTranscripcion(raw,o){return {pista:(o&&o.pista)||'piano',mano:(o&&o.mano)||null,desplazamiento:+((o&&o.desplazamiento)||0).toFixed(3),perfil:raw&&raw.mkT9?'piano-t9':'piano-actual',...(raw&&raw.mkT9?{umbrales:raw.mkT9.umbrales,ruido_dB:raw.mkT9.ruido_dB,entorno:raw.mkT9.entorno||null}:{}),...datosPerfilTr(),modelo:'basic-pitch',fecha:new Date().toISOString(),notas:MK.Limpieza.compactar(raw),recuperadas:[]}}
 function datosPerfilTr(){const p=typeof perfilActivo==='function'?perfilActivo():null;return p&&Object.keys(p.ajustes||{}).length?{ajustes:p.ajustes,perfilId:p.id,perfilNombre:p.nombre,usaPerfil:true}:{}}
 const reglasTr=tr=>MK.Limpieza.perfil(tr.perfil||'piano-actual',tr.usaPerfil===false?null:tr.ajustes);
 function transDe(notas){if(!notas||typeof MK==='undefined'||!MK.Limpieza)return null;if(notas.transcripciones)return notas.transcripciones;return notas.original?[registroTranscripcion(notas.original)]:null}
@@ -4219,7 +4335,7 @@ async function savePiano(){
   const doc={...pf,perfil:profileFromRes(),sesion:W.sid||null,pasos:Object.keys(W.res).length,creado:(viejo&&viejo.fecha)||pf.fecha,recalibrado:viejo?pf.fecha:null};
   guardarPerfil(doc);if(W.db){try{await W.db.doc('pianos/'+id).set(JSON.parse(JSON.stringify(doc)))}catch(e){}}
   setActive(doc);toast(`${viejo?'Perfil recalibrado':'Perfil guardado'}: ${doc.nombre}. Las próximas grabaciones lo usan.`);
-  W.sid=null;W.res={};W.i=0;W.recal=null;W.modo='completa';W.profile={name:'',type:'vertical',mic:'movil'};wSave();
+  W.sid=null;W.res={};W.i=0;W.recal=null;W.modo='rapida';W.profile={name:'',type:'vertical',mic:'movil'};wSave();
 }
 const _wExit=wExit;wExit=function(){_wExit();homeBanner()};
 function pianosSheet(){
@@ -4230,7 +4346,7 @@ function pianosSheet(){
    ${L.map(p=>`<button class="pn" type="button" data-pid="${esc(p.id)}" aria-pressed="${act===p.id}"><span>${esc(p.nombre)}<small>${TIPO[p.tipo]||''} · ${p.antiguo?'calibrado antes de la versión 2026.12.10.7':'calibración '+(p.calibracion==='rapida'?'rápida':'completa')} · ${fd(p.fecha)}${Object.keys(p.ajustes||{}).length?' · ajusta '+Object.keys(p.ajustes).length+' regla(s)':' · reglas generales'}</small></span><span class="dot"></span></button>`).join('')}
   </div>
   ${L.length?`<label class="label" for="pfSel">Ver, editar o recalibrar</label><select class="sel" id="pfSel">${L.map(p=>`<option value="${esc(p.id)}" ${act===p.id?'selected':''}>${esc(p.nombre)}</option>`).join('')}</select><div id="pfDet"></div>`:''}
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px"><button class="cta" type="button" id="newPiano">Calibración completa<small style="display:block;font-weight:400">~6 min</small></button><button class="ghost" type="button" id="newPianoR" style="text-align:center">Calibración rápida<small style="display:block">~2 min</small></button></div>`);
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px"><button class="cta" type="button" id="newPianoR">Calibración rápida<small style="display:block;font-weight:400">~2 min · recomendada</small></button><button class="ghost" type="button" id="newPiano" style="text-align:center">Calibración completa<small style="display:block">~6 min</small></button></div>`);
   $$('#sheetbox [data-pid]').forEach(b=>b.onclick=()=>{const p=L.find(x=>x.id===b.dataset.pid)||null;setActive(p);closeSheet();toast(p?'Perfil activo: '+p.nombre:'Modo general: sin calibración.')});
   const nuevo=modo=>{closeSheet();W.sid=null;W.res={};W.i=0;W.recal=null;W.modo=modo;W.profile={name:'',type:'vertical',mic:'movil'};wSave();openWizard()};
   $('#newPiano').onclick=()=>nuevo('completa');$('#newPianoR').onclick=()=>nuevo('rapida');
@@ -4257,13 +4373,13 @@ function todosPerfiles(){const m=new Map(),fuera=new Set(perfilesBorrados()),N=p
  MYPIANOS.forEach(p=>{if(!fuera.has(p.id))m.set(p.id,N(p))});perfilesLocales().forEach(p=>{if(!fuera.has(p.id))m.set(p.id,N(p))});
  return [...m.values()].filter(Boolean).sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha)))}
 function perfilActivo(){return ACTIVE?todosPerfiles().find(p=>p.id===ACTIVE.id)||null:null}
-function reglasActivas(){return typeof MK!=='undefined'&&MK.Perfiles?MK.Perfiles.reglas(perfilActivo()):undefined}
+function reglasActivas(base){return typeof MK!=='undefined'&&MK.Perfiles?MK.Perfiles.reglas(perfilActivo(),base):(base&&MK.Limpieza?MK.Limpieza.perfil(base):undefined)}
 const T8_TECLAS={nivel:[60,64,67],silencio:[],la4:[69],cromatica:range(60,72),octavas:[48,48,60,67,67,79],duodecima:[48,67,48,67],dinamica:[60,60,60],acordes:[60,64,67,36,43,64,67,72],pedal:[48]};
 /* cada toma del asistente: resumen de la señal + lo que detecta la IA (no se guarda el audio para esto) */
 async function wIA(step,A,r){if(typeof MK==='undefined'||!MK.Perfiles||!(step.id in T8_TECLAS||step.id==='las'))return;
  try{const rs=W.res.silencio&&W.res.silencio.sig;r.sig=MK.Perfiles.resumirSenal(step.id,A.x,A.sr,step.id==='silencio'?null:rs&&rs.ruido_dB);wSave();
   if(A.sr!==22050)return;const sv=$('#wOut .saved'),t0=sv&&sv.textContent;if(sv)sv.textContent='Analizando cómo oye la IA tu piano…';
-  const {frames,onsets}=await bpInfer(A.x);r.ia=MK.Limpieza.compactar(bpNotes(frames,onsets));wSave();if(sv&&document.body.contains(sv))sv.textContent=t0}catch(e){console.warn('Calibración (IA):',e&&e.message)}}
+  const {frames,onsets}=await bpInfer(A.x);r.ia=MK.Limpieza.compactar(bpNotes(frames,onsets,...bpU(umbralesT9(A.x))));r.umbrales='t9';wSave();if(sv&&document.body.contains(sv))sv.textContent=t0}catch(e){console.warn('Calibración (IA):',e&&e.message)}}
 function perfilDesdeRes(){const R=W.res,T={};for(const id in R){const r=R[id];if(!r||(!r.sig&&!r.ia))continue;const stp=W_STEPS.find(x=>x.id===id);
   T[id]={sig:r.sig||null,raw:r.ia?MK.Limpieza.expandir(r.ia):null,teclas:id==='las'?(stp&&stp.keys):T8_TECLAS[id],duracion:id==='pedal'?3:null}}
  const M=MK.Perfiles.medir(T),v=profileFromRes();for(const k in v)if(M[k]==null&&v[k]!=null)M[k]=v[k];return M}
@@ -6070,8 +6186,18 @@ function cajaCalibracion(ts){if(typeof MK==='undefined'||!MK.Perfiles)return '';
  return `<div class="box" style="gap:6px"><b>Calibración · ${esc(nom||'perfil')}</b><small>Sin calibración: <b>${n0}</b> notas · con calibración: <b>${n1}</b> notas. Ahora ves la versión <b>${usa?'con':'sin'} calibración</b>.</small>
   <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px"><button class="chip" type="button" data-cal="0" aria-pressed="${!usa}">Sin calibración</button><button class="chip" type="button" data-cal="1" aria-pressed="${usa}">Con calibración</button></div>
   <small>Cambiar rehace esta pista desde la transcripción original: se pierden las ediciones hechas a mano en ella (puedes deshacer).</small></div>`}
-function cablearCalibracion(pista,ts){$$('#sheetbox [data-cal]').forEach(b=>b.onclick=()=>{const usar=b.dataset.cal==='1',pa=perfilActivo();
- ts.forEach(tr=>{if(usar&&!tr.ajustes&&pa){tr.ajustes=pa.ajustes;tr.perfilId=pa.id;tr.perfilNombre=pa.nombre}tr.usaPerfil=usar});const k=volverAlOriginal(pista);toast(`${usar?'Con':'Sin'} calibración: ${k} notas. Puedes deshacer.`);hojaTranscripcion(pista)})}
+/* rehacer una pista borra sus ediciones a mano: se pide un segundo toque (y siempre se puede deshacer) */
+function dosToques(b,fn){b.onclick=()=>{if(b.getAttribute('aria-pressed')==='true')return;if(b.dataset.ok!=='1'){b.dataset.ok='1';b.dataset.txt=b.textContent;b.textContent='¿Rehacer la pista? Toca otra vez';setTimeout(()=>{if(document.body.contains(b)){b.dataset.ok='';b.textContent=b.dataset.txt}},4000);return}fn()}}
+function cablearCalibracion(pista,ts){$$('#sheetbox [data-cal]').forEach(b=>dosToques(b,()=>{const usar=b.dataset.cal==='1',pa=perfilActivo();
+ ts.forEach(tr=>{if(usar&&!tr.ajustes&&pa){tr.ajustes=pa.ajustes;tr.perfilId=pa.id;tr.perfilNombre=pa.nombre}tr.usaPerfil=usar});const k=volverAlOriginal(pista);toast(`${usar?'Con':'Sin'} calibración: ${k} notas. Puedes deshacer.`);hojaTranscripcion(pista)}))}
+/* T9: comparar reglas de limpieza (nuevas / anteriores) sobre las mismas detecciones, y aviso de entorno */
+function cajaReglasT9(ts){const t9=ts.filter(t=>t.umbrales);if(!t9.length||typeof MK==='undefined')return '';
+ const n=base=>t9.reduce((k,tr)=>k+MK.Limpieza.aplicar(MK.Limpieza.expandir(tr.notas),MK.Limpieza.perfil(base,tr.usaPerfil===false?null:tr.ajustes)).notas.length,0),usa=t9[0].perfil!=='piano-actual',en=t9.find(t=>t.entorno&&t.entorno.cambio);
+ return `<div class="box" style="gap:6px"><b>Reglas de limpieza</b><small>Nuevas (T9): <b>${n('piano-t9')}</b> notas · anteriores: <b>${n('piano-actual')}</b> notas, con las mismas detecciones de la IA. Ahora ves las <b>${usa?'nuevas':'anteriores'}</b>.</small>
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px"><button class="chip" type="button" data-t9="0" aria-pressed="${!usa}">Anteriores</button><button class="chip" type="button" data-t9="1" aria-pressed="${usa}">Nuevas (T9)</button></div>
+  ${en?`<small style="color:var(--warn)">Al grabar, el entorno parecía distinto al de tu perfil (ruido de fondo ${Math.round(en.entorno.ruido_dB)} dB frente a ${Math.round(en.entorno.perfil_dB)} dB). Puedes recalibrar tu instrumento o continuar en modo general.</small><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px"><button class="chip" type="button" id="t9Recal">Recalibrar</button><button class="chip" type="button" id="t9General">Modo general</button></div>`:''}</div>`}
+function cablearReglasT9(pista,ts){$$('#sheetbox [data-t9]').forEach(b=>dosToques(b,()=>{const nuevas=b.dataset.t9==='1';ts.filter(t=>t.umbrales).forEach(tr=>tr.perfil=nuevas?'piano-t9':'piano-actual');const k=volverAlOriginal(pista);toast(`Reglas ${nuevas?'nuevas':'anteriores'}: ${k} notas. Puedes deshacer.`);hojaTranscripcion(pista)}));
+ const rc=$('#t9Recal');if(rc)rc.onclick=()=>{closeSheet();pianosSheet()};const mg=$('#t9General');if(mg)mg.onclick=()=>{setActive(null);toast('Modo general para las próximas grabaciones.');hojaTranscripcion(pista)}}
 function hojaTranscripcion(pista){const ts=TRANSCRIPCIONES.filter(t=>(t.pista||'piano')===pista);
  if(!ts.length){sheet(`<h3>Transcripción original</h3><p>Esta pista no tiene transcripción original guardada: se creó antes de esta versión, a mano o desde la pieza de ejemplo. Las piezas que conviertas a partir de ahora la guardan.</p>`);return}
  const ds=descartadas().filter(q=>(q.pista||'piano')===pista),porRegla={};ds.forEach(q=>{(porRegla[q.regla]=porRegla[q.regla]||[]).push(q)});const nm=x=>NAMES[x%12]+(Math.floor(x/12)-1);
@@ -6080,9 +6206,9 @@ function hojaTranscripcion(pista){const ts=TRANSCRIPCIONES.filter(t=>(t.pista||'
   <div class="toggle"><span>Mostrarlas en Notas<small>Con un contorno naranja discontinuo, sin sonar</small></span><input type="checkbox" class="sw2" id="tdVer" ${VER_DESC?'checked':''}></div>
   ${Object.keys(porRegla).map(r=>`<div class="box" style="gap:6px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>${REGLA_TXT[r]||r} (${porRegla[r].length})</b><button class="chip" type="button" data-rtodas="${r}">Recuperar todas</button></div>
    ${porRegla[r].slice(0,60).map(q=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px"><span><b>${nm(q.p)}</b> · ${q.s.toFixed(2).replace('.',',')} s · ${q.motivo}</span><button class="chip" type="button" data-rec="${q.ti}:${q.i}" style="flex:none">Recuperar</button></div>`).join('')}${porRegla[r].length>60?`<small>…y ${porRegla[r].length-60} más</small>`:''}</div>`).join('')}
-  ${cajaCalibracion(ts)}
+  ${cajaCalibracion(ts)}${cajaReglasT9(ts)}
   <button class="ghost" type="button" id="tdVolver" style="text-align:center;margin-top:8px">Volver a la transcripción original…</button>`);
- cablearCalibracion(pista,ts);
+ cablearCalibracion(pista,ts);cablearReglasT9(pista,ts);
  $('#tdVer').onchange=e=>{VER_DESC=e.target.checked;toast(VER_DESC?'Notas descartadas visibles en Notas (contorno naranja).':'Notas descartadas ocultas.')};
  const tras=()=>{CACHE_DESC=null;stats();restartIfPlaying();markDirtyAuto();hojaTranscripcion(pista)};
  $$('#sheetbox [data-rec]').forEach(b=>b.onclick=()=>{const [ti,i]=b.dataset.rec.split(':').map(Number),q=ds.find(x=>x.ti===ti&&x.i===i);if(!q)return;pushUndo();recuperarDescartada(q);toast(`${nm(q.p)} recuperada (marcada como dudosa para revisarla).`);tras()});
@@ -6107,7 +6233,7 @@ const BANCO_VARIANTES=[
  ['intensidad-30','Intensidad mínima 30 (en vez de 45)',{intensidad:{min:30}}],
  ['intensidad-60','Intensidad mínima 60',{intensidad:{min:60}}]];
 async function bancoTranscribir(arch,onp){const k=arch.audio;if(BANCO.cache[k])return BANCO.cache[k];await ensureAudio();
- const ab=await (await fetch(BANCO.base+encodeURIComponent(arch.audio))).arrayBuffer(),x=await a22050(await decodificar(ab)),r=await bpInfer(x,onp),raw=bpNotes(r.frames,r.onsets);BANCO.cache[k]=raw;return raw}
+ const ab=await (await fetch(BANCO.base+encodeURIComponent(arch.audio))).arrayBuffer(),x=await a22050(await decodificar(ab)),r=await bpInfer(x,onp),raw=bpNotes(r.frames,r.onsets,...bpU(umbralesT9(x)));BANCO.cache[k]=raw;return raw}
 function bancoNotas(raw,cambios){if(cambios===null)return raw.map(n=>[n.s,n.e,n.p,Math.round(n.amp*127)]);return MK.Limpieza.aplicar(raw,MK.Limpieza.perfil('piano-actual',cambios)).notas}
 async function bancoEjecutar(onp){const idx=await (await fetch(BANCO.base+'indice.json')).json(),filas=[];const t0=performance.now();
  for(let i=0;i<idx.archivos.length;i++){const a=idx.archivos[i];onp&&onp(i/idx.archivos.length,a.pieza+' · '+a.variante);const raw=await bancoTranscribir(a);
@@ -6134,7 +6260,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.10.7';
+const MK_VERSION='2026.12.10.8';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
