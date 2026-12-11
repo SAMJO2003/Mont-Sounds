@@ -277,6 +277,10 @@ div.li{cursor:default}
             <span class="ic"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M3 8h3l2-3h8l2 3h3v11H3z"/><circle cx="12" cy="13" r="3.6"/></svg></span>
             <span><h3>Vídeo + sonido</h3><p>Móvil fijo encima del teclado. Por ahora la transcripción usa solo el <b>audio</b> del vídeo: todavía no analiza las manos ni las teclas (en desarrollo).</p><span class="badge pro">Pro</span></span>
           </button>
+          <button class="mode" id="recInst" type="button">
+            <span class="ic"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg></span>
+            <span><h3>Otro instrumento</h3><p>Flauta, violín, clarinete, trompeta… Graba una melodía (una nota cada vez) y conviértela en cualquiera de los 18 instrumentos.</p><span class="badge warn">Nuevo · Beta</span></span>
+          </button>
           <div class="row-btns">
             <button class="ghost" type="button" data-toast="En la app podrás importar un audio, un vídeo o una nota de voz.">Importar<small>Audio, vídeo o nota de voz</small></button>
             <button class="ghost" type="button" data-sheet="calib">Calibrar mi piano<small>Opcional · rápida (2 min, recomendada) o completa</small></button>
@@ -778,7 +782,9 @@ const BP_W="AAAAAAEAAAABAAAArAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADc////AAAA
    FORMATO 3 (pistas con identidad propia, solo cuando hacen falta: Violín I/II, pistas de piano extra…):
      - notas[8] sigue siendo el INSTRUMENTO (así la versión publicada lo hace sonar)
      - notas[10] = identificador de la pista, solo si no coincide con el instrumento
-     - pistas: [{ id, inst, nombre, color, orden, art, vol, pan }] */
+     - pistas: [{ id, inst, nombre, color, orden, art, vol, pan }]
+   T10 (solo añade): notas[11] = expresión de la nota (vibrato, afinación, ligado…) · fuentes = audio original y
+   detecciones de cada capa grabada con otro instrumento. Las versiones anteriores los ignoran. */
 (function () {
   const G = typeof window !== 'undefined' ? window : globalThis, MK = G.MK = G.MK || {};
   const FORMATO = 2, FORMATO_PISTAS = 3;
@@ -806,7 +812,7 @@ const BP_W="AAAAAAEAAAABAAAArAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADc////AAAA
     d.formatoOrigen = d.formato || 1;
     d.formato = FORMATO;
     d.pistas = pistasDesdeV1(d);
-    d.notas = (d.notas || []).map(n => Array.isArray(n) ? n.slice(0, 11) : n);
+    d.notas = (d.notas || []).map(n => Array.isArray(n) ? n.slice(0, 12) : n);
     return d;
   }
 
@@ -859,7 +865,13 @@ const BP_W="AAAAAAEAAAABAAAArAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADc////AAAA
      5. teclado   visible, iluminación de teclas activas
      6. textos    título, autor, créditos, marca de agua
    Orientación de las notas: 'vertical' (caen hacia el teclado de abajo) u 'horizontal' (van de derecha a
-   izquierda hacia el teclado de la izquierda), independiente del formato del vídeo. */
+   izquierda hacia el teclado de la izquierda), independiente del formato del vídeo.
+   Vistas (T10, las mismas notas rectangulares y colores por pista, para cualquier instrumento):
+     'piano'   Piano View: teclado y notas que caen (orientación a elegir)            ← por defecto
+     'melodia' Melody View: sin teclado; un carril por semitono solo en el registro usado, con el nombre de la nota
+     'flujo'   Horizontal Flow: como Melody View, pero las notas avanzan de derecha a izquierda
+   Expresión (opcional, notas.expresion): vibrato (línea ondulada), entrada desde abajo/arriba (trazo inclinado),
+   staccato (punto) y ligado (unión con la nota siguiente), solo en notas que la tienen (n.x). */
 (function () {
   const G = typeof window !== 'undefined' ? window : globalThis, MK = G.MK = G.MK || {};
   const NOMBRES = ['Do', 'Do#', 'Re', 'Re#', 'Mi', 'Fa', 'Fa#', 'Sol', 'Sol#', 'La', 'La#', 'Si'];
@@ -900,7 +912,8 @@ const BP_W="AAAAAAEAAAABAAAArAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADc////AAAA
         if (grupo.length > 1) { const pistas = [...new Set(grupo.map(x => x.inst || 'piano'))]; grupo.forEach(x => { const k = pistas.indexOf(x.inst || 'piano'); const prev = carril.get(x); if (!prev || prev[1] < pistas.length) carril.set(x, [k, pistas.length]); }); }
       }
     }
-    const r = { firma, orden, maxDur, carril };
+    const alturas = new Set(orden.map(n => n.p));
+    const r = { firma, orden, maxDur, carril, alturas };
     cachePrep.set(notas, r);
     return r;
   }
@@ -991,8 +1004,26 @@ const BP_W="AAAAAAEAAAABAAAArAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADc////AAAA
     fondo: { tipo: 'color', color: '#05060a' }, ambiente: [],
     notas: { colorPor: 'mano', R: '#dfe8f5', L: '#5fd0a4', brillo: true, alfa: 1, radio: .35, nombres: false },
     impacto: { tipos: [], intensidad: 1 }, teclado: { visible: true, iluminar: true },
-    textos: {}, orientacion: 'vertical', look: 3.4, LO: 48, HI: 84
+    textos: {}, orientacion: 'vertical', look: 3.4, LO: 48, HI: 84, vista: 'piano'
   };
+  const VISTAS = ['piano', 'melodia', 'flujo'];
+  /* carriles iguales por semitono en el registro usado (Melody View / Horizontal Flow) */
+  function registro(prep) { if (prep.reg) return prep.reg; let lo = 127, hi = 0; for (const p of prep.alturas) { if (p < lo) lo = p; if (p > hi) hi = p; } if (lo > hi) { lo = 60; hi = 72; } lo -= 2; hi += 2; while (hi - lo < 12) { lo--; hi++; } return prep.reg = { lo, hi }; }
+  function carriles(largo, LO, HI) { const n = HI - LO + 1, w = largo / n, map = {}; for (let p = LO; p <= HI; p++) map[p] = { x: (p - LO) * w, w, negra: NEGRAS.has(((p % 12) + 12) % 12) }; return { map, ww: w }; }
+
+  /* expresión dibujada sobre la nota (coordenadas lógicas: la nota va de yb (inicio) a yt (final)) */
+  function expresion(g, n, x, w, y0, y1, yb, yt, pps, dpr) {
+    const X = n.x; g.save(); g.globalAlpha = .75; g.strokeStyle = 'rgba(10,12,17,.6)'; g.fillStyle = 'rgba(10,12,17,.6)'; g.lineWidth = Math.max(1, 1.3 * dpr);
+    if (X.vib && X.vib.hz && !X.vib.off) {               // línea ondulada: tantas ondas como ciclos de vibrato
+      const cx = x + w / 2, amp = Math.min(w * .3, 1 + (X.vib.c || 30) / 30 * w * .12), lam = Math.max(4 * dpr, pps / X.vib.hz);
+      g.beginPath(); let first = true; for (let y = y1 - 2 * dpr; y > y0 + 2 * dpr; y -= 1.5 * dpr) { const px = cx + amp * Math.sin((yb - y) / lam * 2 * Math.PI); if (first) { g.moveTo(px, y); first = false; } else g.lineTo(px, y); } g.stroke();
+    }
+    if (X.bendIni && yb <= y1 + .5) { const d = Math.sign(X.bendIni); g.beginPath(); g.moveTo(x - w * .15, yb + d * 0 + 6 * dpr); g.lineTo(x + w * .35, yb - 2 * dpr); g.stroke(); }
+    if (X.bendFin && yt >= y0 - .5) { g.beginPath(); g.moveTo(x + w * .65, yt + 2 * dpr); g.lineTo(x + w * 1.1, yt - 6 * dpr * Math.sign(-X.bendFin || 1)); g.stroke(); }
+    if (X.art === 'staccato' && yb <= y1 + .5) { g.globalAlpha = .9; g.fillStyle = 'rgba(255,255,255,.85)'; g.beginPath(); g.arc(x + w / 2, Math.min(y1, yb) + 5 * dpr, Math.max(1.5, 2 * dpr), 0, 7); g.fill(); }
+    if (X.art === 'legato' && yt >= y0 - .5) { g.globalAlpha = .6; g.fillStyle = 'rgba(255,255,255,.7)'; g.fillRect(x + w * .42, yt - 5 * dpr, w * .16, 5 * dpr); }
+    g.restore();
+  }
 
   function render(g, W, H, escena, t, op) {
     op = op || {}; const E = escena, ta = op.ta == null ? t : op.ta, dpr = op.dpr || 1;
@@ -1006,13 +1037,16 @@ const BP_W="AAAAAAEAAAABAAAArAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADc////AAAA
 
     // área musical y orientación
     const area = op.area || E.area || { x: 0, y: 0, w: W, h: H };
-    const horiz = (E.orientacion || 'vertical') === 'horizontal';
+    const vista = VISTAS.includes(E.vista) ? E.vista : 'piano', melo = vista !== 'piano';
+    const horiz = vista === 'flujo' ? true : vista === 'melodia' ? false : (E.orientacion || 'vertical') === 'horizontal';
     const Lw = horiz ? area.h : area.w, Lh = horiz ? area.w : area.h;
     const M = horiz ? [0, -1, -1, 0, area.x + area.w, area.y + area.h] : [1, 0, 0, 1, area.x, area.y];
     g.setTransform(M[0], M[1], M[2], M[3], M[4], M[5]);
 
-    const L = teclado(Lw, LO, HI), kh = K.visible ? Math.min(Lh * .2, L.ww * 4.6) : 0, hit = Lh - kh, pps = hit / look;
     const notas = E.notasLista || [], prep = preparar(notas), ocultas = op.ocultas || {}, foco = op.foco || null;
+    const RG = melo ? registro(prep) : null;
+    const L = melo ? carriles(Lw, RG.lo, RG.hi) : teclado(Lw, LO, HI), kh = melo ? Math.min(Lh * .09, 30 * dpr) : (K.visible ? Math.min(Lh * .2, L.ww * 4.6) : 0), hit = Lh - kh, pps = hit / look;
+    if (melo) for (let p = RG.lo; p <= RG.hi; p++) { const k = L.map[p]; g.fillStyle = k.negra ? 'rgba(255,255,255,.025)' : 'rgba(255,255,255,.05)'; g.fillRect(k.x + .5, 0, k.w - 1, hit); if (p % 12 === 0) { g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(k.x, 0, Math.max(1, dpr), hit); } }
     const pistaDe = n => n.inst || 'piano';
     const colorPista = k => (E.pistas && E.pistas[k] && E.pistas[k].color) || (MK.INSTRUMENTOS && MK.INSTRUMENTOS[k] && MK.INSTRUMENTOS[k].color) || N.R;
     const colorDe = n => n.color || (N.colorPor === 'pista' && pistaDe(n) !== 'piano' ? colorPista(pistaDe(n)) : (n.h === 'L' ? N.L : N.R));
@@ -1042,6 +1076,7 @@ const BP_W="AAAAAAEAAAABAAAArAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADc////AAAA
       if (cr && cr[1] > 1) { g.strokeStyle = hexA('#000000', .35); g.lineWidth = Math.max(1, dpr); rr(g, x, y0, w, y1 - y0, w * .35); g.stroke(); }
       /* indicaciones de articulación: discretas y solo si se activan (desactivadas por defecto en el vídeo) */
       if (N.indicaciones && E.marcaDe && !dim) { const ma = E.marcaDe(n); if (ma) textoLogico(g, M, ma, x + w / 2, Math.max(9 * dpr, y0 - 3 * dpr), { fillStyle: 'rgba(255,255,255,.72)', font: `italic 700 ${Math.max(8, k.w * .5) | 0}px Georgia, serif`, textAlign: 'center', textBaseline: 'alphabetic' }); }
+      if (N.expresion && n.x && !dim) expresion(g, n, x, w, y0, y1, yb, yt, pps, dpr);
       if (N.nombres && y1 - y0 > Lw / 32) textoLogico(g, M, NOMBRES[((n.p % 12) + 12) % 12], x + w / 2, y1 - 4 * dpr, { fillStyle: 'rgba(10,12,17,.85)', font: `600 ${Math.max(8, k.w * .42) | 0}px Inter, sans-serif`, textAlign: 'center', textBaseline: 'alphabetic' });
     }
     g.globalAlpha = 1;
@@ -1063,8 +1098,14 @@ const BP_W="AAAAAAEAAAABAAAArAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADc////AAAA
       }
     }
 
-    // 5. teclado
-    if (K.visible) {
+    // 5. teclado (Piano View) o línea de llegada con los nombres de las notas (Melody View / Horizontal Flow)
+    if (melo) {
+      const gr = g.createLinearGradient(0, hit - 3 * dpr, 0, hit + 3 * dpr); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(.5, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, hit - 3 * dpr, Lw, 6 * dpr);
+      g.fillStyle = 'rgba(8,10,14,.55)'; g.fillRect(0, hit + 3 * dpr, Lw, kh);
+      for (let p = RG.lo; p <= RG.hi; p++) { const k = L.map[p], a = activas[p], usada = a || p % 12 === 0 || prep.alturas.has(p);
+        if (a) { const c = colorDe(a), gl = g.createRadialGradient(k.x + k.w / 2, hit, 0, k.x + k.w / 2, hit, k.w * 1.6); gl.addColorStop(0, hexA(c, .8)); gl.addColorStop(1, hexA(c, 0)); g.fillStyle = gl; g.fillRect(k.x - k.w, hit - k.w * 1.6, k.w * 3, k.w * 1.6); }
+        if (usada && k.w > 7 * dpr) textoLogico(g, M, NOMBRES[((p % 12) + 12) % 12] + (p % 12 === 0 ? Math.floor(p / 12) - 1 : ''), k.x + k.w / 2, hit + kh * .68, { fillStyle: a ? '#ffffff' : 'rgba(220,228,240,.62)', font: `${a ? 700 : 500} ${Math.max(7, Math.min(k.w * .42, kh * .42)) | 0}px Inter, sans-serif`, textAlign: 'center', textBaseline: 'alphabetic' }); }
+    } else if (K.visible) {
       g.fillStyle = '#0d0f14'; g.fillRect(0, hit, Lw, kh);
       for (const p in L.map) { const k = L.map[p]; if (k.negra) continue; const a = K.iluminar && activas[p];
         g.fillStyle = a ? mezcla(colorDe(a), '#ffffff', .25) : '#eef1f5'; g.fillRect(k.x + .5, hit + 1, k.w - 1, kh - 2);
@@ -1125,7 +1166,7 @@ const BP_W="AAAAAAEAAAABAAAArAAAAFgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADc////AAAA
     return { ...escena, fondo: { ...P.fondo }, ambiente: P.ambiente.map(a => ({ ...a })), notas: { ...(escena.notas || {}), ...P.notas }, impacto: { ...P.impacto } };
   }
 
-  MK.Visual = { render, preparar, sincronizarVideo, prepararFotograma, tiempoVideo, PLANTILLAS, aplicarPlantilla, FONDOS: Object.keys(FONDOS), AMBIENTES: Object.keys(AMB), teclado, hash };
+  MK.Visual = { render, preparar, VISTAS, registro, sincronizarVideo, prepararFotograma, tiempoVideo, PLANTILLAS, aplicarPlantilla, FONDOS: Object.keys(FONDOS), AMBIENTES: Object.keys(AMB), teclado, hash };
 })();
 
 /* ==== nucleo/transcripcion.js ==== */
@@ -1748,6 +1789,361 @@ self.onmessage=async e=>{
 
   MK.Precision = { UMBRALES, umbrales, MODELO, rasgos, probabilidad, relacionEspectral, armonicoCalibrado, armonicos, marcar, ruidoDeFondo, entorno, AVISO_ENTORNO, espectro, banda };
   if (typeof module !== 'undefined') module.exports = MK.Precision;
+})();
+
+/* ==== nucleo/monofonico.js ==== */
+/* Mont Keys · Reconocimiento MONOFÓNICO de otros instrumentos (T10).
+   Independiente del motor polifónico de piano (Basic Pitch): no lo usa ni lo modifica.
+
+   1. Altura por fotograma (Mont Keys, código propio a partir de los artículos publicados; sin bibliotecas):
+        'pyin'  YIN probabilístico (Mauch y Dixon, 2014): varios candidatos por fotograma con su probabilidad
+                + un modelo oculto de Markov (Viterbi) que elige la línea melódica más continua.   ← por defecto
+        'yin'   YIN clásico (de Cheveigné y Kawahara, 2002) con umbral fijo y mediana.
+        'mpm'   McLeod (2005), función de diferencia cuadrada normalizada.
+      El perfil del instrumento limita el rango de alturas posibles: así se evitan muchos errores de octava.
+   2. Notas: tramos con voz → cortes por cambio estable de altura o por re-ataque (caída y subida de energía).
+      El vibrato y los «scoops» NO se convierten en notas: una oscilación que vuelve a la misma nota se une.
+   3. Expresión de cada nota, separando lo DETECTADO de lo ESTIMADO:
+        detectado: altura, inicio, final, afinación (cents), vibrato (frecuencia y amplitud), scoop / caída
+        estimado:  intensidad (depende del micrófono), legato / staccato, tipo de ataque
+   Todo se calcula en el dispositivo. */
+(function modulo() {
+  const G = typeof window !== 'undefined' ? window : (typeof self !== 'undefined' ? self : globalThis), MK = G.MK = G.MK || {};
+
+  /* ---------- perfiles de instrumento (alturas REALES, de concierto) ----------
+     rango: alturas que el instrumento puede dar (con margen) · virtual: instrumento virtual sugerido */
+  const PERFILES = {
+    flauta:    { nombre: 'Flauta',      rango: [58, 99],  virtual: 'flute',    familia: 'viento' },
+    piccolo:   { nombre: 'Piccolo',     rango: [71, 109], virtual: 'piccolo',  familia: 'viento' },
+    clarinete: { nombre: 'Clarinete',   rango: [48, 94],  virtual: 'clarinet', familia: 'viento', nota: 'En Si♭: suena un tono más grave de lo escrito' },
+    oboe:      { nombre: 'Oboe',        rango: [56, 93],  virtual: 'oboe',     familia: 'viento' },
+    violin:    { nombre: 'Violín',      rango: [53, 104], virtual: 'violin',   familia: 'cuerda' },
+    viola:     { nombre: 'Viola',       rango: [46, 92],  virtual: 'viola',    familia: 'cuerda' },
+    cello:     { nombre: 'Violonchelo', rango: [34, 80],  virtual: 'cello',    familia: 'cuerda' },
+    trompeta:  { nombre: 'Trompeta',    rango: [50, 87],  virtual: 'horn',     familia: 'metal', nota: 'En Si♭. No hay trompeta virtual todavía: se sugiere la trompa' },
+    trompa:    { nombre: 'Trompa',      rango: [32, 79],  virtual: 'horn',     familia: 'metal', nota: 'En Fa: suena una quinta más grave de lo escrito' },
+    general:   { nombre: 'Otro instrumento melódico (modo general)', rango: [36, 100], virtual: 'strings', familia: 'general' }
+  };
+  const SR = 22050, HOP = 256;
+  const hz = m => 440 * Math.pow(2, (m - 69) / 12), midi = f => 69 + 12 * Math.log2(f / 440);
+
+  /* ---------- energía ---------- */
+  function rmsDb(x, i0, n) { let s = 0; const a = Math.max(0, i0), b = Math.min(x.length, i0 + n); for (let i = a; i < b; i++) s += x[i] * x[i]; return 10 * Math.log10(s / Math.max(1, b - a) + 1e-12); }
+
+  /* ---------- YIN: función de diferencia normalizada acumulada (d') ---------- */
+  function cmndf(x, i0, W, tMax, out) {
+    out[0] = 1; let acc = 0;
+    for (let t = 1; t <= tMax; t++) {
+      let s = 0; for (let j = 0; j < W; j++) { const d = x[i0 + j] - x[i0 + j + t]; s += d * d; }
+      acc += s; out[t] = acc > 0 ? s * t / acc : 1;
+    }
+    return out;
+  }
+  const parabola = (c, t) => { if (t < 1 || t >= c.length - 1) return t; const a = c[t - 1], b = c[t], d = c[t + 1], den = a - 2 * b + d; return den ? t + .5 * (a - d) / den : t; };
+
+  /* mínimos locales de d' entre tMin y tMax: [{t (interpolado), v}] */
+  function minimos(c, tMin, tMax) {
+    const m = [];
+    for (let t = Math.max(2, tMin); t < tMax; t++) if (c[t] < c[t - 1] && c[t] <= c[t + 1]) m.push({ t: parabola(c, t), v: c[t] });
+    return m;
+  }
+
+  /* distribución beta de los umbrales de pYIN (media 0,15) discretizada en 100 valores */
+  const betaDe = media => { const a = 2, b = a / media - a, out = []; let s = 0; for (let i = 0; i < 100; i++) { const x = (i + .5) / 100, p = Math.pow(x, a - 1) * Math.pow(1 - x, b - 1); out.push(p); s += p; } return out.map(p => p / s); };
+  const BETAS = {}; const beta = m => BETAS[m] || (BETAS[m] = betaDe(m));
+
+  /* ---------- análisis por fotogramas ---------- */
+  function analizar(x, sr, perfil, o) {
+    o = o || {}; const P = typeof perfil === 'string' ? PERFILES[perfil] || PERFILES.general : perfil || PERFILES.general;
+    if (sr !== SR) { x = remuestrear(x, sr, SR); sr = SR; }
+    const fmin = hz(P.rango[0]), fmax = hz(P.rango[1]), tMax = Math.ceil(sr / fmin) + 2, tMin = Math.max(2, Math.floor(sr / fmax) - 1);
+    const W = Math.max(256, Math.min(1024, tMax + 32)), metodo = o.metodo || 'pyin';
+    const nF = Math.max(0, Math.floor((x.length - W - tMax - 2) / HOP));
+    const c = new Float32Array(tMax + 2), db = new Float32Array(nF), cand = [];
+    for (let f = 0; f < nF; f++) {
+      const i0 = f * HOP; db[f] = rmsDb(x, i0 + (W >> 1), W);
+      if (db[f] < -75) { cand.push([]); continue; }
+      if (metodo === 'mpm') { cand.push(mpm(x, i0, W, tMin, tMax)); continue; }
+      cmndf(x, i0, W, tMax, c); const m = minimos(c, tMin, tMax);
+      if (!m.length) { cand.push([]); continue; }
+      if (metodo === 'yin') {                                       // umbral fijo 0,15; si ninguno, el mínimo global si es claro
+        let e = m.find(q => q.v < .15); if (!e) { e = m.reduce((a, b) => b.v < a.v ? b : a); if (e.v > .35) e = null; }
+        cand.push(e ? [{ f: sr / e.t, p: 1 - e.v }] : []); continue;
+      }
+      // pYIN: cada umbral elige el primer mínimo por debajo; la probabilidad de cada candidato es la suma de los umbrales que lo eligen
+      const BETA = beta(o.beta || .35), pr = new Float32Array(m.length); let gmin = 0; for (let i = 1; i < m.length; i++) if (m[i].v < m[gmin].v) gmin = i;
+      for (let k = 0; k < 100; k++) { const s = (k + .5) / 100; let i = 0; while (i < m.length && m[i].v >= s) i++; if (i < m.length) pr[i] += BETA[k]; else pr[gmin] += BETA[k] * .01; }
+      const L = []; for (let i = 0; i < m.length; i++) if (pr[i] > .005) L.push({ f: sr / m[i].t, p: pr[i] });
+      cand.push(L);
+    }
+    // silencio relativo: por debajo de (máximo − 45 dB) no hay voz
+    let mx = -120; for (let f = 0; f < nF; f++) mx = Math.max(mx, db[f]);
+    // ruido de fondo: el 10 % de fotogramas más silenciosos; la voz empieza claramente por encima
+    const orden = Array.from(db).sort((p, q) => p - q), ruido = orden.length ? orden[Math.floor(orden.length * .1)] : -120;
+    const suelo = Math.max(-70, mx - 45, ruido + (o.margenRuido == null ? -100 : o.margenRuido));   // (desactivado: empeora el banco de diseño)
+    const f0 = new Float32Array(nF), voz = new Float32Array(nF);
+    if (o.debug) o.debug.cand = cand;
+    if (metodo === 'pyin') viterbi(cand, db, suelo, P, f0, voz, o.kU || 16);
+    else { for (let f = 0; f < nF; f++) { const L = cand[f]; if (L.length && db[f] > suelo) { const b = L.reduce((a, q) => q.p > a.p ? q : a); f0[f] = b.f; voz[f] = b.p; } } mediana(f0, 5); }
+    return { f0, voz, db, ruido, paso: HOP / sr, t0: (W / 2 + tMax / 4) / sr, sr, perfil: P, metodo, x, suelo, max: mx };
+  }
+
+  /* MPM: picos de la NSDF por encima de 0,9 × el máximo (para comparar) */
+  function mpm(x, i0, W, tMin, tMax) {
+    const n = new Float32Array(tMax + 2);
+    for (let t = 0; t <= tMax; t++) { let r = 0, m = 0; for (let j = 0; j < W; j++) { const a = x[i0 + j], b = x[i0 + j + t]; r += a * b; m += a * a + b * b; } n[t] = m > 0 ? 2 * r / m : 0; }
+    const picos = []; let t = 1; while (t < tMax && n[t] > 0) t++;
+    for (; t < tMax; t++) if (n[t] > n[t - 1] && n[t] >= n[t + 1] && n[t] > 0 && t >= tMin) picos.push({ t: parabola(n.map(v => -v), t), v: n[t] });
+    if (!picos.length) return [];
+    const mx = Math.max(...picos.map(q => q.v)), e = picos.find(q => q.v >= .9 * mx);
+    return e.v > .5 ? [{ f: SR / e.t, p: e.v }] : [];
+  }
+
+  function mediana(f0, k) {
+    const h = k >> 1, src = Float32Array.from(f0), w = [];
+    for (let i = 0; i < f0.length; i++) { if (!src[i]) continue; w.length = 0; for (let j = i - h; j <= i + h; j++) if (j >= 0 && j < f0.length && src[j]) w.push(src[j]); w.sort((a, b) => a - b); f0[i] = w[w.length >> 1]; }
+  }
+
+  /* ---------- Viterbi de pYIN: estados = alturas cada 20 cents + 1 estado «sin voz» ----------
+     salto local (hasta ±2 semitonos por fotograma, triangular) o salto libre poco probable (intervalos grandes) */
+  function viterbi(cand, db, suelo, P, f0, voz, kU) {
+    const lo = P.rango[0] * 100, nB = Math.ceil((P.rango[1] * 100 - lo) / 20) + 1, U = nB, nS = nB + 1, nF = cand.length;
+    if (!nF) return;
+    const VEN = 10, tri = []; let st = 0; for (let d = -VEN; d <= VEN; d++) { const w = VEN + 1 - Math.abs(d); tri.push(w); st += w; }
+    const lT = tri.map(w => Math.log(.97 * w / (VEN + 1))),   // continuidad: quedarse en la misma altura no cuesta (como en pYIN, con estados sin voz por altura)
+           lSalto = Math.log(.02 / nB), lVU = Math.log(.01), lUV = Math.log(.02 / nB), lUU = Math.log(.98), lVVsigue = 0;
+    let prev = new Float32Array(nS).fill(Math.log(1 / nS)), cur = new Float32Array(nS);
+    const atras = new Uint16Array(nF * nS), obs = new Float32Array(nS);
+    for (let f = 0; f < nF; f++) {
+      // observación
+      obs.fill(1e-6); let sp = 0; const silencio = db[f] <= suelo;
+      for (const q of cand[f]) { const b = Math.round((midi(q.f) * 100 - lo) / 20); if (b >= 0 && b < nB) { obs[b] += q.p * (silencio ? .05 : 1); sp += q.p; } }
+      obs[U] = silencio ? 1 : Math.max(.002, 1 - Math.min(1, sp)) / kU;   // como en pYIN: la probabilidad «sin voz» se reparte entre las alturas
+      // transición
+      let gm = -Infinity, gi = 0; for (let s = 0; s < nB; s++) if (prev[s] > gm) { gm = prev[s]; gi = s; }
+      for (let s = 0; s < nB; s++) {
+        let best = prev[U] + lUV, arg = U;
+        if (gm + lSalto > best) { best = gm + lSalto; arg = gi; }
+        for (let d = -VEN; d <= VEN; d++) { const r = s + d; if (r < 0 || r >= nB) continue; const v = prev[r] + lT[d + VEN]; if (v > best) { best = v; arg = r; } }
+        cur[s] = best + Math.log(obs[s]); atras[f * nS + s] = arg;
+      }
+      { let best = prev[U] + lUU, arg = U; if (gm + lVU > best) { best = gm + lVU; arg = gi; } cur[U] = best + Math.log(obs[U]); atras[f * nS + U] = arg; }
+      // normaliza
+      let m = -Infinity; for (let s = 0; s < nS; s++) m = Math.max(m, cur[s]); for (let s = 0; s < nS; s++) cur[s] -= m;
+      const t = prev; prev = cur; cur = t;
+    }
+    let s = 0; for (let i = 1; i < nS; i++) if (prev[i] > prev[s]) s = i;
+    for (let f = nF - 1; f >= 0; f--) {
+      if (s !== U) { // frecuencia exacta: el candidato más cercano a la casilla elegida
+        const c0 = (lo + s * 20) / 100; let b = null, bd = 1e9; for (const q of cand[f]) { const d = Math.abs(midi(q.f) - c0); if (d < bd) { bd = d; b = q; } }
+        f0[f] = b && bd < .35 ? b.f : hz(c0); voz[f] = b && bd < .35 ? b.p : .1;
+      }
+      s = atras[f * nS + s];
+    }
+  }
+
+  /* ---------- notas ---------- */
+  const DEF = { minNota: .05, reataqueDb: 8, valleDb: 12, valleProfundoDb: 26, vozReataque: .5, colaDb: 12, ecoDb: 12, brilloDb: 3, vibratoMax: 1.15, tramoVibrato: .16 };
+  function notas(an, o) {
+    o = Object.assign({}, DEF, o || {});
+    const { f0, db, paso, t0, x } = an, nF = f0.length, T = f => t0 + f * paso;
+    const m = new Float32Array(nF); for (let f = 0; f < nF; f++) m[f] = f0[f] ? midi(f0[f]) : 0;
+    // energía fina (2,9 ms) para ataques y re-ataques
+    const H2 = 64, V2 = 448, e2 = []; for (let i = 0; i + H2 <= x.length; i += H2) e2.push(rmsDb(x, i - (V2 >> 1), V2));   // ventana de 20 ms centrada (más que un periodo)
+    const tE = i => i * H2 / SR;
+    // re-ataques: subida ≥ reataqueDb en ≤ 35 ms desde un valle que cae ≥ valleDb respecto a lo anterior (lengua, arco),
+    // o desde el silencio. Un crescendo o el trémolo de una nota larga no bastan.
+    // brillo (energía de la diferencia, agudos): el golpe de lengua, arco o labio añade ruido agudo al empezar
+    const e3 = []; { const d = new Float32Array(x.length); for (let i = 1; i < x.length; i++) d[i] = x[i] - x[i - 1]; for (let i = 0; i + H2 <= x.length; i += H2) e3.push(rmsDb(d, i - (V2 >> 1), V2)); }
+    const reat = [], k35 = Math.round(.035 * SR / H2), k80 = Math.round(.08 * SR / H2), nivel = Math.max(an.suelo + 10, an.max - 40);
+    for (let i = k80; i < e2.length - 1; i++) {
+      if (e2[i] < nivel) continue;
+      let v = i - 1; for (let k = i - k35; k < i; k++) if (e2[k] < e2[v]) v = k;
+      if (e2[i] - e2[v] < o.reataqueDb) continue;
+      let antes = -120; for (let k = Math.max(0, v - k80); k < v; k++) antes = Math.max(antes, e2[k]);
+      const prof = antes - e2[v];
+      if (e2[v] < an.suelo + 3) { reat.push(tE(v)); i += k80; continue; }            // desde el silencio
+      if (prof < o.valleDb) {
+        // en una sala la cola rellena el valle: se acepta si el ataque trae claramente más brillo que volumen
+        if (o.brilloDb && prof >= 4) { let m3 = i - k35; for (let k = i - k35; k < i; k++) if (e3[k] < e3[m3]) m3 = k; const sube3 = e3[i] - e3[m3], sube2 = e2[i] - e2[v];
+          if (sube3 - sube2 >= o.brilloDb) { reat.push(tE(v)); i += k80; } }
+        continue;
+      }
+      // un bache de energía con el sonido todavía periódico (trémolo, aleteo, cancelaciones entre micrófonos) no es una nota nueva:
+      // hace falta que la periodicidad caiga (la lengua o el arco cortan el sonido) o un valle muy profundo
+      let ancho = 0; for (let k = v; k >= 0 && e2[k] < antes - prof * .6; k--) ancho++; for (let k = v + 1; k < e2.length && e2[k] < antes - prof * .6; k++) ancho++;
+      const fv = Math.round((tE(v) - an.t0) / an.paso); let sinVoz = false; for (let k = fv - 2; k <= fv + 2; k++) if (k >= 0 && k < nF && !f0[k]) sinVoz = true;
+      let vozMin = 1; for (let k = fv - 3; k <= fv + 3; k++) if (k >= 0 && k < nF) vozMin = Math.min(vozMin, an.voz[k]);
+      if (o.debug) (o.debug.cands = o.debug.cands || []).push({ t: tE(v), prof, ancho: ancho * H2 / SR, vozMin, sinVoz });
+      if (prof >= o.valleProfundoDb || sinVoz || vozMin < o.vozReataque) { reat.push(tE(v)); i += k80; }
+    }
+    if (o.debug) o.debug.reat = reat;
+    // tramos con voz (se toleran 2 fotogramas sueltos sin voz dentro)
+    const tramos = []; let a = -1, hueco = 0;
+    for (let f = 0; f <= nF; f++) {
+      const v = f < nF && m[f] > 0;
+      if (v) { if (a < 0) a = f; hueco = 0; } else if (a >= 0) { hueco++; if (hueco > 2 || f === nF) { tramos.push([a, f - hueco]); a = -1; hueco = 0; } }
+    }
+    const out = [];
+    for (const [i0, i1] of tramos) {
+      if (i1 - i0 + 1 < 3) continue;
+      // relleno de huecos y mediana de 5
+      const seg = []; let ult = m[i0]; for (let f = i0; f <= i1; f++) { if (m[f]) ult = m[f]; seg.push(ult); }
+      const med = seg.map((_, i) => { const w = seg.slice(Math.max(0, i - 2), i + 3).sort((p, q) => p - q); return w[w.length >> 1]; });
+      // micro-tramos por semitono
+      let S = []; let cur = { a: 0, b: 0, q: Math.round(med[0]) };
+      for (let i = 1; i < med.length; i++) { const q = Math.round(med[i]); if (q === cur.q) cur.b = i; else { S.push(cur); cur = { a: i, b: i, q }; } }
+      S.push(cur);
+      const dur = s => (s.b - s.a + 1) * paso, mediaM = s => { let t = 0; for (let i = s.a; i <= s.b; i++) t += seg[i]; return t / (s.b - s.a + 1); };
+      const plano = s => { let k = 0; for (let i = s.a; i <= s.b; i++) if (Math.abs(seg[i] - s.q) < .25) k++; return k / (s.b - s.a + 1); };
+      const hayReat = (fa, fb) => reat.some(t => t >= T(i0 + fa) - .02 && t <= T(i0 + fb) + .02);
+      const unir = (j, k) => { const s = { a: S[j].a, b: S[k].b }; s.q = Math.round(mediaM(s)); S.splice(j, k - j + 1, s); };
+      // 1) micro-tramos de menos de 35 ms: al vecino más parecido
+      for (let ch = true; ch;) { ch = false; for (let j = 0; j < S.length && S.length > 1; j++) if (dur(S[j]) < .035) { const L = S[j - 1], R = S[j + 1]; const k = !R || (L && Math.abs(L.q - S[j].q) <= Math.abs(R.q - S[j].q)) ? j - 1 : j + 1; if (k < j) { S[k].b = S[j].b; } else { S[k].a = S[j].a; } S.splice(j, 1); ch = true; break; } }
+      // tramos vecinos con la misma altura: uno solo (los re-ataques se separan después, en el paso 4)
+      const juntar = () => { for (let j = S.length - 1; j > 0; j--) if (S[j].q === S[j - 1].q) { S[j - 1].b = S[j].b; S.splice(j, 1); } };
+      juntar();
+      // 2) vibrato: excursión corta que vuelve a la misma nota (A B A) y no es una meseta plana (un trino sí lo es)
+      for (let ch = true; ch;) {
+        ch = false;
+        for (let j = 1; j < S.length - 1; j++) {
+          const A = S[j - 1], B = S[j], C = S[j + 1];
+          if (A.q === C.q && Math.abs(B.q - A.q) <= 1 && dur(B) <= o.tramoVibrato && plano(B) < .75 && !hayReat(B.a, B.b)) { unir(j - 1, j + 1); juntar(); ch = true; break; }
+        }
+      }
+      juntar();
+      // 3) scoop al principio / caída al final: tramo corto a ≤ 1 semitono del tramo largo vecino
+      if (S.length > 1 && dur(S[0]) < .12 && Math.abs(S[0].q - S[1].q) <= 1 && dur(S[1]) > dur(S[0]) && !hayReat(S[1].a, S[1].a)) { S[1].a = S[0].a; S.shift(); }
+      if (S.length > 1) { const z = S.length - 1; if (dur(S[z]) < .1 && Math.abs(S[z].q - S[z - 1].q) <= 1 && dur(S[z - 1]) > dur(S[z])) { S[z - 1].b = S[z].b; S.pop(); } }
+      if (o.debug) (o.debug.S = o.debug.S || []).push(S.map(s => ({ s: T(i0 + s.a), e: T(i0 + s.b), q: s.q })));
+      // 4) re-ataques dentro de una misma altura → notas repetidas
+      const S2 = [];
+      for (const s of S) {
+        const cortes = reat.filter(t => t > T(i0 + s.a) + .05 && t < T(i0 + s.b) - .04);
+        let ini = s.a;
+        for (const t of cortes) { const f = Math.round((t - t0) / paso) - i0; if (f - ini >= 3) { S2.push({ a: ini, b: f - 1, q: s.q }); ini = f; } }
+        S2.push({ a: ini, b: s.b, q: s.q });
+      }
+      for (const s of S2) {
+        const fa = i0 + s.a, fb = i0 + s.b;
+        let ini = T(fa) - paso / 2, fin = T(fb) + paso / 2;
+        // ataque: el re-ataque o la subida de energía más cercana (±40 ms)
+        const r = reat.filter(t => Math.abs(t - ini) < .04).sort((p, q) => Math.abs(p - ini) - Math.abs(q - ini))[0]; if (r != null) ini = r;
+        if (fin - ini < o.minNota) continue;
+        out.push({ s: ini, e: fin, fa, fb, q: s.q });
+      }
+    }
+    out.sort((p, q) => p.s - q.s);
+    // cola o eco: la misma altura que la nota anterior, poco después, mucho más débil y sin ataque propio → no es una nota
+    const picoDe = n => { let m = -120; for (let k = Math.max(0, Math.round(n.s * SR / H2)); k <= Math.min(e2.length - 1, Math.round(n.e * SR / H2)); k++) m = Math.max(m, e2[k]); return m; };
+    for (let i = out.length - 1; i > 0; i--) { const n = out[i], a = out[i - 1];
+      if (n.q === a.q && n.s - a.e < .5 && picoDe(n) < picoDe(a) - o.ecoDb && !reat.some(t => Math.abs(t - n.s) < .05)) out.splice(i, 1); }
+    // inicio de cada nota: la altura se reconoce unos fotogramas tarde → se adelanta al principio real del sonido
+    const iE = t => Math.max(0, Math.min(e2.length - 1, Math.round(t * SR / H2)));
+    for (let i = 0; i < out.length; i++) {
+      const n = out[i], ant = out[i - 1], gap = ant ? n.s - ant.e : 1;
+      let pico = -120; for (let k = iE(n.s); k <= iE(Math.min(n.e, n.s + .15)); k++) pico = Math.max(pico, e2[k]);
+      let valle = 0; if (ant) for (let k = iE(ant.e - .02); k <= iE(n.s); k++) valle = Math.max(valle, pico - e2[k]);
+      if (ant && gap < .12 && valle < o.reataqueDb && !reat.some(t => t > ant.e - .03 && t < n.s + .03)) { n.s = ant.e; continue; }   // ligado: empieza donde acaba la anterior
+      const lim = Math.max(ant ? ant.e : 0, n.s - .12); let k = iE(n.s);
+      while (k > 0 && k * H2 / SR > lim && e2[k - 1] > pico - 18) k--;
+      n.s = Math.min(n.s, Math.max(lim, k * H2 / SR));
+    }
+    // final: la cola (resonancia, sala) por debajo de pico − colaDb no alarga la nota
+    for (const n of out) {
+      let pico = -120; for (let k = iE(n.s); k <= iE(n.e); k++) pico = Math.max(pico, e2[k]);
+      let k = iE(n.e); while (k > iE(n.s + .05) && e2[k] < pico - o.colaDb) k--;
+      n.e = Math.min(n.e, Math.max(n.s + o.minNota, k * H2 / SR + H2 / SR));
+    }
+    // pequeños solapes por el redondeo: la anterior termina donde empieza la siguiente
+    for (let i = 0; i + 1 < out.length; i++) if (out[i].e > out[i + 1].s) out[i].e = Math.max(out[i].s + .03, out[i + 1].s);
+    return out.map((n, i) => expresion(n, out[i + 1], an, m, e2, H2, reat));
+  }
+
+  /* ---------- expresión ---------- */
+  function expresion(n, sig, an, m, e2, H2, reat) {
+    const { paso, t0 } = an, f = Math.round(.06 / paso), fe = Math.round(.04 / paso);
+    const est = []; for (let i = n.fa + f; i <= n.fb - fe; i++) if (m[i]) est.push(m[i]);
+    const todas = []; for (let i = n.fa; i <= n.fb; i++) if (m[i]) todas.push(m[i]);
+    const base = est.length >= 3 ? est : todas, media = base.reduce((a, b) => a + b, 0) / Math.max(1, base.length);
+    const p = Math.round(media), cents = Math.round((media - p) * 100);
+    // intensidad (ESTIMADA): pico de energía de la nota respecto al máximo de la grabación
+    const i0 = Math.max(0, Math.floor(n.s * SR / H2)), i1 = Math.min(e2.length - 1, Math.ceil(n.e * SR / H2));
+    let pico = -120, pi = i0; for (let i = i0; i <= i1; i++) if (e2[i] > pico) { pico = e2[i]; pi = i; }
+    const v = Math.max(20, Math.min(120, Math.round(64 + (pico - an.max + 12) * 2.6)));
+    // ataque (ESTIMADO): tiempo del 10 % al 90 % del pico
+    let a10 = i0, a90 = pi; for (let i = i0; i <= pi; i++) { if (e2[i] < pico - 20) a10 = i; if (e2[i] < pico - 1) a90 = i; }
+    const ataqueMs = Math.max(0, Math.round((a90 - a10) * H2 / SR * 1000));
+    const x = { cents, din: Math.round(pico), ataqueMs, fuente: { altura: 'detectada', inicio: 'detectado', final: 'detectado', afinacion: 'detectada', intensidad: 'estimada', articulacion: 'estimada', ataque: 'estimado' } };
+    // vibrato (DETECTADO si es claro): autocorrelación de la desviación en 3,5–9 Hz
+    if (est.length * paso >= .3) {
+      const d = est.map(v2 => (v2 - media) * 100), L = d.length; let sd = 0; d.forEach(z => sd += z * z); sd = Math.sqrt(sd / L);
+      if (sd > 6) {
+        let mejor = 0, lag = 0; const lo = Math.max(2, Math.floor(1 / 9 / paso)), hi = Math.min(L - 3, Math.ceil(1 / 3.5 / paso));
+        for (let k = lo; k <= hi; k++) { let s = 0, s1 = 0, s2 = 0; for (let i = 0; i + k < L; i++) { s += d[i] * d[i + k]; s1 += d[i] * d[i]; s2 += d[i + k] * d[i + k]; } const r = s / Math.sqrt(s1 * s2 + 1e-9); if (r > mejor) { mejor = r; lag = k; } }
+        if (mejor > .45 && lag) x.vib = { hz: +(1 / (lag * paso)).toFixed(1), c: Math.round(sd * Math.SQRT2), seguro: mejor > .65 };
+      }
+    }
+    // scoop / caída (DETECTADO): desviación del principio o del final respecto a la altura estable
+    const ini = todas.slice(0, Math.max(1, f)), finl = todas.slice(-Math.max(1, fe));
+    const dIni = ini.length ? Math.round((ini.reduce((a, b) => a + b, 0) / ini.length - media) * 100) : 0, dFin = finl.length ? Math.round((finl.reduce((a, b) => a + b, 0) / finl.length - media) * 100) : 0;
+    if (base === est && Math.abs(dIni) >= 30) x.bendIni = dIni;
+    if (base === est && Math.abs(dFin) >= 30) x.bendFin = dFin;
+    // articulación (ESTIMADA)
+    if (sig) {
+      const gap = sig.s - n.e, ioi = sig.s - n.s, reAt = reat.some(t => Math.abs(t - sig.s) < .03);
+      if (gap < .03 && !reAt) x.art = 'legato';
+      else if ((n.e - n.s) < .2 && (n.e - n.s) / ioi < .6) x.art = 'staccato';
+    } else if (n.e - n.s < .16) x.art = 'staccato';
+    return { s: +n.s.toFixed(3), e: +n.e.toFixed(3), p, v, x };
+  }
+
+  function remuestrear(x, sr, a) { const r = sr / a, n = Math.floor(x.length / r), y = new Float32Array(n); for (let i = 0; i < n; i++) { const t = i * r, k = Math.floor(t), u = t - k; y[i] = (x[k] || 0) * (1 - u) + (x[k + 1] || 0) * u; } return y; }
+
+  /* ---------- todo junto ---------- */
+  function transcribir(x, sr, perfil, o) {
+    const t0 = (typeof performance !== 'undefined' ? performance : Date).now();
+    const an = analizar(x, sr, perfil, o), ns = notas(an, o);
+    const ms = (typeof performance !== 'undefined' ? performance : Date).now() - t0;
+    return { notas: ns, analisis: an, ms, perfil: Object.keys(PERFILES).find(k => PERFILES[k] === an.perfil) || 'general', metodo: an.metodo };
+  }
+
+  /* curva de afinación reducida (para dibujar y guardar): [t, midi] cada ~23 ms sobre los tramos con voz */
+  function curva(an, cada) {
+    cada = cada || 2; const out = [];
+    for (let f = 0; f < an.f0.length; f += cada) out.push(an.f0[f] ? +midi(an.f0[f]).toFixed(2) : 0);
+    return { t0: +an.t0.toFixed(4), paso: +(an.paso * cada).toFixed(5), m: out };
+  }
+
+  /* resumen legible de la expresión de una nota, con su origen */
+  function describir(x) {
+    if (!x) return [];
+    const L = [];
+    if (x.cents) L.push({ k: 'afinacion', t: `Afinación ${x.cents > 0 ? '+' : ''}${x.cents} cents`, fuente: 'detectada' });
+    if (x.vib && !x.vib.off) L.push({ k: 'vibrato', t: `Vibrato ${x.vib.hz} Hz · ±${x.vib.c} cents`, fuente: x.vib.manual ? 'manual' : x.vib.seguro ? 'detectado' : 'detectado (poco claro)' });
+    if (x.bendIni) L.push({ k: 'bendIni', t: x.bendIni < 0 ? `Entra desde abajo (${x.bendIni} cents)` : `Entra desde arriba (+${x.bendIni} cents)`, fuente: 'detectado' });
+    if (x.bendFin) L.push({ k: 'bendFin', t: x.bendFin < 0 ? `Cae al final (${x.bendFin} cents)` : `Sube al final (+${x.bendFin} cents)`, fuente: 'detectado' });
+    if (x.art) L.push({ k: 'art', t: x.art === 'legato' ? 'Ligada a la siguiente' : 'Staccato', fuente: x.artManual ? 'manual' : 'estimada' });
+    if (x.ataqueMs != null) L.push({ k: 'ataque', t: `Ataque ${x.ataqueMs < 25 ? 'marcado' : x.ataqueMs < 70 ? 'normal' : 'suave'} (${x.ataqueMs} ms)`, fuente: 'estimado' });
+    return L;
+  }
+
+  /* en segundo plano: el mismo código en un Web Worker (la interfaz no se congela con grabaciones largas) */
+  let W = null;
+  function enSegundoPlano(x, sr, perfil, o) {
+    return new Promise((ok, mal) => {
+      try {
+        if (!W) { const src = '(' + modulo.toString() + ')();onmessage=e=>{const d=e.data;try{const r=MK.Monofonico.transcribir(d.x,d.sr,d.perfil,d.o);postMessage({id:d.id,notas:r.notas,curva:MK.Monofonico.curva(r.analisis),ms:r.ms,metodo:r.metodo,perfil:r.perfil,ruido:r.analisis.ruido})}catch(err){postMessage({id:d.id,error:String(err&&err.message||err)})}}';
+          W = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))); }
+        const id = Math.random(), y = Float32Array.from(x);
+        const f = e => { if (e.data.id !== id) return; W.removeEventListener('message', f); e.data.error ? mal(new Error(e.data.error)) : ok(e.data); };
+        W.addEventListener('message', f); W.onerror = er => mal(er); W.postMessage({ id, x: y, sr, perfil, o }, [y.buffer]);
+      } catch (err) { mal(err); }
+    });
+  }
+
+  MK.Monofonico = { PERFILES, analizar, notas, transcribir, curva, describir, enSegundoPlano, DEF, SR, HOP, midi, hz };
+  if (typeof module !== 'undefined') module.exports = MK.Monofonico;
 })();
 
 /* ==== nucleo/perfiles.js ==== */
@@ -2427,7 +2823,8 @@ self.onmessage=async e=>{
   /* ---------- pentagramas y claves (preparado para partituras por pista, T11) ----------
      base = paso de la línea inferior del pentagrama (Mi4 = 30 en clave de sol) */
   const CLAVES = { sol: { base: 30, nombre: 'Sol' }, fa: { base: 18, nombre: 'Fa' }, do3: { base: 24, nombre: 'Do en 3.ª (viola)' }, do4: { base: 22, nombre: 'Do en 4.ª (tenor)' }, sol8: { base: 23, nombre: 'Sol octava baja' } };
-  // transporte = semitonos que sube la nota escrita respecto a la que suena (para T11; aún no se aplica)
+  // transporte = semitonos que sube la nota escrita respecto a la que suena. Las notas se guardan SIEMPRE en altura real;
+  // solo la partitura «escrita» (opción de exportación) suma el transporte, una única vez, en construirGeneral.
   const INSTR = { piano: { claves: ['sol', 'fa'] }, cola: { claves: ['sol', 'fa'] }, vertical: { claves: ['sol', 'fa'] }, felt: { claves: ['sol', 'fa'] }, electric: { claves: ['sol', 'fa'] }, celesta: { claves: ['sol', 'fa'] },
     harp: { claves: ['sol', 'fa'] }, strings: { claves: ['sol', 'fa'] }, pizz: { claves: ['sol', 'fa'] }, crystal: { claves: ['sol', 'fa'] }, box: { claves: ['sol'] },
     violin: { claves: ['sol'] }, viola: { claves: ['do3'] }, cello: { claves: ['fa'] }, flute: { claves: ['sol'] }, oboe: { claves: ['sol'] },
@@ -2556,11 +2953,19 @@ self.onmessage=async e=>{
     o = o || {};
     const todas = partes.flatMap(p => p.notas);
     const ton = o.tonalidad || (todas.length ? tonalidad(todas.map(n => ({ p: n.p, s: n.t, e: n.te != null ? n.te : n.t + .3 }))) : clave(0, 'mayor'));
+    // altura escrita: cada parte transpositora se escribe transportada (notas, tonalidad y cambios de tonalidad), una sola vez
+    if (o.escrita) partes = partes.map(p => {
+      const t = p.transporte != null ? p.transporte : ((p.pentagramas && p.pentagramas[0] && p.pentagramas[0].transporte) || 0);
+      if (!t) return p;
+      return Object.assign({}, p, { transporte: t, escrita: true, notas: p.notas.map(n => Object.assign({}, n, { p: n.p + t })), ton: transportarTon(ton, t),
+        cambios: (o.cambios || []).map(c => ({ compas: c.compas, tonalidad: transportarTon(c.tonalidad.sig ? c.tonalidad : clave(c.tonalidad.tonica, c.tonalidad.modo), t) })) });
+    });
     const base = Object.assign({}, o, { tonalidad: ton });
     const sub = o.sub === 'auto' ? (o.compuesto ? subAutoC(todas.map(n => n.b)) : subAuto(todas.map(n => n.b))) : o.sub;
     base.sub = sub;
     // 1.ª pasada: dónde empieza y acaba cada parte
-    const pre = partes.map(p => p.notas.length ? construir(p.notas, Object.assign({}, base, { pentagramas: p.pentagramas })) : null);
+    const opP = p => Object.assign({}, base, { pentagramas: p.pentagramas }, p.ton ? { tonalidad: p.ton, cambios: p.cambios } : {});
+    const pre = partes.map(p => p.notas.length ? construir(p.notas, opP(p)) : null);
     let m0 = Infinity, fin = -Infinity, priAbs = Infinity;
     pre.forEach(md => { if (!md || !md.compases.length) return; m0 = Math.min(m0, md.compas0); fin = Math.max(fin, md.compas0 + md.compases.length);
       const pri = Math.min(...md.ataques.map(a => a.ini)); priAbs = Math.min(priAbs, md.compas0 * md.M + pri); });
@@ -2568,15 +2973,25 @@ self.onmessage=async e=>{
     const M = (o.compas || 4) * U, nComp = fin - m0, pri = priAbs - m0 * M;
     // si las pistas empiezan en rejillas distintas (p. ej. tresillo y fusa), el inicio común de la anacrusa puede dejar un hueco
     // imposible de escribir: se prueba el inicio exacto y, si hace falta, el semicorchea, corchea o pulso anterior
-    const hacer = pr => partes.map(p => Object.assign({}, p, { md: construir(p.notas, Object.assign({}, base, { pentagramas: p.pentagramas, m0, nComp, pri: pr })) }));
+    const hacer = pr => partes.map(p => Object.assign({}, p, { md: construir(p.notas, Object.assign(opP(p), { m0, nComp, pri: pr })) }));
     let res = null;
     for (const paso of [1, o.compuesto ? 4 : 6, o.compuesto ? 8 : 12, U]) {
       const pr = Math.floor(pri / paso) * paso; res = hacer(pr);
       if (res.every(p => revisarModelo(p.md).length === 0)) break;
     }
     const md0 = res[0] ? res[0].md : null;
-    return { partes: res, m0, nComp, M, U, compas: o.compas || 4, compuesto: !!o.compuesto, firma: md0 ? md0.firma : [o.compas || 4, 4], tonalidad: ton, sub,
+    return { partes: res, m0, nComp, M, U, compas: o.compas || 4, compuesto: !!o.compuesto, firma: md0 ? md0.firma : [o.compas || 4, 4], tonalidad: ton, sub, escrita: !!o.escrita,
       anacrusa: !!(md0 && md0.compases[0] && md0.compases[0].anacrusa), avisos: res.flatMap(p => p.md.avisos.map(a => Object.assign({ parte: p.id }, a))) };
+  }
+  /* tonalidad escrita de un instrumento que transporta t semitonos (la grafía con menos alteraciones) */
+  function transportarTon(k, t) {
+    if (!k || k.modo === 'ninguna' || !t) return k;
+    return clave((((k.tonica + t) % 12) + 12) % 12, k.modo);
+  }
+  /* elemento <transpose> de MusicXML: de la nota ESCRITA a la que suena (cromático, diatónico y octava) */
+  function intervaloSonido(t) {
+    const c = -t, oct = Math.trunc(c / 12), r = c - oct * 12, DIA = [0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6];
+    return { chromatic: r, diatonic: Math.sign(r) * DIA[Math.abs(r)], octave: oct };
   }
   /* número de compás para imprimir: 1, 2, 3… (0 para la anacrusa) */
   const numeroCompas = (md, i) => (md.compases[0] && md.compases[0].anacrusa) ? i : i + 1;
@@ -2605,7 +3020,7 @@ self.onmessage=async e=>{
     return Object.assign({}, m, { pulsos: Q, primero: primero || 0, bpm: (m.bpm || 100) / 2 });
   }
 
-  MK.Partitura = { U, construir, construirGeneral, numeroCompas, subAuto, subAutoC, pentagramasPara, CLAVES, INSTR, tonalidad, clave, todas, deletrear, armadura, voces, partir, rejillas, revisarModelo, doblarMapa, mitadMapa, nombreNota, LETRAS, LET_EN, SIMB };
+  MK.Partitura = { U, construir, construirGeneral, transportarTon, intervaloSonido, numeroCompas, subAuto, subAutoC, pentagramasPara, CLAVES, INSTR, tonalidad, clave, todas, deletrear, armadura, voces, partir, rejillas, revisarModelo, doblarMapa, mitadMapa, nombreNota, LETRAS, LET_EN, SIMB };
   if (typeof module !== 'undefined') module.exports = MK.Partitura;
 })();
 
@@ -2696,15 +3111,18 @@ self.onmessage=async e=>{
     const nombreAncho = variasPartes ? Math.max(...gen.partes.map(p => ancho(p.nombre || '', sp * 2))) + sp * 2 : 0;
     const abrevAncho = variasPartes ? Math.max(...gen.partes.map(p => ancho(p.abrev || '', sp * 1.8))) + sp * 1.5 : 0;
     const q0 = Math.abs(ton0.quintas || 0);
+    function maxQ(ci) { return Math.max(...gen.partes.map((p, pi) => Math.abs(tonParte(pi, ci).quintas || 0))); }
     const cab = (prim, q) => sp * 4 + q * sp * 1.05 + sp * .9 + (prim ? sp * 3 : 0);
     const sistemas = []; let c = 0;
     while (c < nComp) {
       const prim = !sistemas.length, ind = prim ? nombreAncho : abrevAncho;
-      const tonAqui = tonEn(c), cw = cab(prim, Math.abs(tonAqui.quintas || 0)), disp = PW - mL - mR - ind - cw;
+      const tonAqui = tonEn(c), cw = cab(prim, maxQ(c)), disp = PW - mL - mR - ind - cw;
       let w = 0, k = c; while (k < nComp && (k === c || w + comp[k].w <= disp)) { w += comp[k].w; k++; }
       sistemas.push({ ini: c, fin: k, w, disp, ind, cw, prim, ton: tonAqui }); c = k;
     }
     function tonEn(ci) { let k = ton0; for (let i = 1; i <= ci; i++) { const C = md0.compases[i]; if (C && C.cambioTon) k = C.cambioTon; } return k; }
+    // tonalidad de cada parte (en la partitura escrita, los instrumentos transpositores tienen la suya)
+    function tonParte(pi, ci) { const p = gen.partes[pi]; let k = p.ton || ton0; for (let i = 1; i <= ci; i++) { const C = p.md.compases[i]; if (C && C.cambioTon) k = C.cambioTon; } return k; }
 
     /* 3. alturas por sistema (según las notas que salen por arriba o por abajo) */
     sistemas.forEach(S => {
@@ -2772,8 +3190,8 @@ self.onmessage=async e=>{
         const yb = top(i) + 4 * sp, kG = { sol: 'claveSol', sol8: 'claveSol8', fa: 'claveFa', do3: 'claveDo', do4: 'claveDo' }[st.clave] || 'claveSol';
         const oy = { sol: 2, sol8: 2, fa: 6, do3: 0, do4: 2 }[st.clave] || 2;
         H.glifo(kG, x0 + sp * .7 - 50 * esc, yb - oy * sp / 2, esc);
-        armadura(H, S.ton, st, yb, x0 + sp * 4);
-        if (S.prim) { const xT = x0 + sp * 4 + Math.abs(S.ton.quintas || 0) * sp * 1.05 + sp * 1.4; cifras(H, gen.firma[0], xT, yb - 3 * sp); cifras(H, gen.firma[1], xT, yb - sp); }
+        armadura(H, tonParte(st.pi, S.ini), st, yb, x0 + sp * 4);
+        if (S.prim) { const xT = x0 + sp * 4 + maxQ(S.ini) * sp * 1.05 + sp * 1.4; cifras(H, gen.firma[0], xT, yb - 3 * sp); cifras(H, gen.firma[1], xT, yb - sp); }
       });
       // tempo al principio y cambios de tempo
       if (S.prim) marcaTempo(H, gen.bpm, x0 + sp * .3, top(0) - Math.max(sp * 4.2, S.st[0].arriba - sp * .3));
@@ -2789,7 +3207,7 @@ self.onmessage=async e=>{
         const fin = e.ci === nComp - 1;
         gen.partes.forEach((p, pi) => { const is = staves.map((s, i) => i).filter(i => staves[i].pi === pi), a = top(is[0]), b = top(is[is.length - 1]) + 4 * sp;
           if (fin) { H.linea(e.x1 - sp * .9, a, e.x1 - sp * .9, b, sp * .16); H.rect(e.x1 - sp * .5, a, sp * .5, b - a); } else H.linea(e.x1, a, e.x1, b, sp * .16); });
-        if (e.m.cambio && e.ci > S.ini) staves.forEach((st, i) => armadura(H, e.m.C0.cambioTon, st, top(i) + 4 * sp, e.x0 + sp * .9));
+        if (e.m.cambio && e.ci > S.ini) staves.forEach((st, i) => armadura(H, tonParte(st.pi, e.ci), st, top(i) + 4 * sp, e.x0 + sp * .9));
         if (e.ci === S.ini && e.ci > 0 && md0.compases[e.ci] && md0.compases[e.ci].cambioTon) {} // ya va en la cabecera del sistema
         const T = (gen.tempos || []).find(t => t.compas === e.ci && e.ci > 0); if (T) marcaTempo(H, T.bpm, e.x0 + sp, top(0) - Math.max(sp * 4.5, S.st[0].arriba - sp));
       });
@@ -3075,7 +3493,7 @@ self.onmessage=async e=>{
    (MK.Partitura.construirGeneral): no hay otro motor de interpretación. Conserva tonalidad y cambios de tonalidad,
    compás y anacrusa, claves, voces, duraciones, ligaduras, tresillos, arpegios, dinámicas, articulaciones,
    las pistas (una parte por pista) y el tempo con sus cambios.
-   Altura: se escribe la altura REAL (de concierto). La altura escrita de instrumentos transpositores aún no se aplica. */
+   Altura: REAL (de concierto) por defecto. Con gen.escrita, las partes transpositoras van en altura escrita + <transpose>. */
 (function () {
   const G = typeof window !== 'undefined' ? window : globalThis, MK = G.MK = G.MK || {};
   const LET = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
@@ -3120,7 +3538,7 @@ self.onmessage=async e=>{
     function parte(p, pi) {
       const md = p.md, pens = md.pentagramas, marcas = p.marcas || new Map(), M = md.M;
       x.push(`  <part id="P${pi + 1}">`);
-      let ton = gen.tonalidad, pizzActivo = false;
+      let ton = p.ton || gen.tonalidad, pizzActivo = false;
       // arcos de legato: grupos de 2 o más notas seguidas con articulación «legato», en la misma voz y pentagrama
       const arcos = new Map();
       pens.forEach(pe => [1, 2].forEach(v => { let run = []; const cerrar = () => { if (run.length > 1) { arcos.set(run[0], 'start'); arcos.set(run[run.length - 1], 'stop'); } run = []; };
@@ -3134,6 +3552,8 @@ self.onmessage=async e=>{
           attrs.push(`<divisions>${div}</divisions>`, clave(ton), `<time><beats>${gen.firma[0]}</beats><beat-type>${gen.firma[1]}</beat-type></time>`);
           if (pens.length > 1) attrs.push(`<staves>${pens.length}</staves>`);
           pens.forEach((pe, k) => { const c = CLAVE[pe.clave] || CLAVE.sol; attrs.push(`<clef${pens.length > 1 ? ` number="${k + 1}"` : ''}><sign>${c[0]}</sign><line>${c[1]}</line>${c[2] ? `<clef-octave-change>${c[2]}</clef-octave-change>` : ''}</clef>`); });
+          // partitura escrita: las notas van transportadas y <transpose> dice cómo suenan (el programa puede mostrar la altura real)
+          if (p.escrita && p.transporte) { const iv = MK.Partitura.intervaloSonido(p.transporte); attrs.push(`<transpose><diatonic>${iv.diatonic}</diatonic><chromatic>${iv.chromatic}</chromatic>${iv.octave ? `<octave-change>${iv.octave}</octave-change>` : ''}</transpose>`); }
         } else if (C.cambioTon) { ton = C.cambioTon; attrs.push(clave(ton)); }
         if (attrs.length) x.push('      <attributes>' + attrs.join('') + '</attributes>');
         // tempo
@@ -4400,7 +4820,7 @@ async function openPiece(p){
   toast('Cargando "'+(p.titulo||'pieza')+'"…');
   await ensureAudio();
   if(p._buf)origBuf=p._buf;else if(!p.audio)origBuf=null;else try{origBuf=await decodificar(await audioBytes(p.audio))}catch(e){origBuf=null;toast('No pude cargar el audio de esta pieza; se usará un piano de la app.')}
-  notes=p.notas.map((n,i)=>({id:i,s:n[0],e:n[1],p:n[2],v:n[3],h:n[4],doubt:!!n[5],marks:n[6]||null,color:n[7]||null,inst:n[10]||n[8]||null,art:n[9]||null}));st.ta=(typeof MK!=='undefined'&&MK.Proyecto)?MK.Proyecto.artDePistas(MK.Proyecto.normalizar(p)):{};st.gridFixed=p.grid||null;if(p.compas)st.meter=p.compas;
+  notes=p.notas.map((n,i)=>({id:i,s:n[0],e:n[1],p:n[2],v:n[3],h:n[4],doubt:!!n[5],marks:n[6]||null,color:n[7]||null,inst:n[10]||n[8]||null,art:n[9]||null,...(n[11]?{x:n[11]}:{})}));st.ta=(typeof MK!=='undefined'&&MK.Proyecto)?MK.Proyecto.artDePistas(MK.Proyecto.normalizar(p)):{};st.gridFixed=p.grid||null;if(p.compas)st.meter=p.compas;
   const ps=notes.map(n=>n.p);LO=Math.max(21,Math.min(...ps)-2);HI=Math.min(108,Math.max(...ps)+2);while(HI-LO<36){if(LO>21)LO--;if(HI<108)HI++;if(LO===21&&HI===108)break}while(isBlack(LO))LO--;while(isBlack(HI))HI++;
   DUR=Math.max(p.duracion||0,Math.max(...notes.map(n=>n.e))+1);
   CURRENT=p;resetEditorState();if(!origBuf){st.piano='cola';buildPianos();syncPedal()}
@@ -5202,9 +5622,10 @@ const _mixUI=mixUI;mixUI=function(){_mixUI();const el=$('#mixList');if(!el)retur
 let PLAY_AT=0;
 function newTrackSheet(pre){
   if(st.playing)stopAll();
-  let inst=(typeof pre==='string'&&pre)?pre:'cello',listen=true,snapOn=true,capT0=0,tStart=st.t;
-  sheet(`<h3>Grabar otra pista</h3><p>Toca en tu piano la parte del nuevo instrumento mientras escuchas lo que ya tienes. La app la convierte y la suena con el instrumento elegido.</p>
-   <p class="label" style="margin:0">Instrumento</p><div class="chips" id="ntInst"></div>
+  let inst=(typeof pre==='string'&&pre)?pre:'cello',listen=true,snapOn=true,capT0=0,tStart=st.t,fuente=(typeof FUENTE_PREF!=='undefined'&&FUENTE_PREF)||'piano',instElegido=typeof pre==='string'&&!!pre;
+  sheet(`<h3>Grabar otra pista</h3><p id="ntIntro">Toca en tu piano la parte del nuevo instrumento mientras escuchas lo que ya tienes. La app la convierte y la suena con el instrumento elegido.</p>
+   <p class="label" style="margin:0">1 · ¿Con qué instrumento tocas?</p><div class="chips" id="ntFuente"></div><p class="hint" id="ntFuenteInfo" style="margin:0"></p>
+   <p class="label" style="margin:0">2 · Sonará como (instrumento virtual)</p><div class="chips" id="ntInst"></div>
    <button class="ghost" type="button" id="ntEmpty" style="text-align:center">✎ Sin piano: crear pista vacía y escribir a mano</button>
    <div class="toggle"><span>Escuchar la pieza mientras grabo<small>Usa <b>auriculares con cable</b>: si suena por el altavoz, el micrófono también la graba</small></span><input type="checkbox" class="sw2" id="ntListen" checked></div>
    <div class="toggle"><span>Ajustar al tempo al terminar<small>Coloca cada nota en la línea más cercana</small></span><input type="checkbox" class="sw2" id="ntSnap" checked></div>
@@ -5212,7 +5633,8 @@ function newTrackSheet(pre){
    <div class="beats" id="rBeats">${'<i></i>'.repeat(st.meter)}</div><input type="checkbox" id="rMet" checked hidden>
    ${latBoxHTML()}<div id="ntMic"></div><label class="recbtn alt" for="ntFile">O elegir una grabación ya hecha</label><input type="file" id="ntFile" accept="audio/*,video/*" hidden><p class="saved" id="ntMsg"></p>`);
   $('#ntFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;listen=false;tStart=st.t;$('#ntMsg').textContent='Leyendo la grabación…';let A;try{A=await wDecode(f)}catch(err){A=await wLiveAsk(f,$('#ntMsg'));if(!A)return}finishTrack(A)};
-  chips($('#ntInst'),[['piano','Piano'],...instOpciones()],null,k=>{inst=k;$$('#ntInst .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));previewInst(k)});
+  chips($('#ntInst'),[['piano','Piano'],...instOpciones()],null,k=>{inst=k;instElegido=true;$$('#ntInst .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));previewInst(k)});
+  if(typeof cablearFuente==='function')cablearFuente($('#ntFuente'),$('#ntFuenteInfo'),$('#ntIntro'),()=>fuente,k=>{fuente=k;if(k!=='piano'&&!instElegido){inst=fuenteVirtual(k);$$('#ntInst .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===inst))}});
   $$('#ntInst .chip').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.k===inst);b.style.boxShadow=`inset 3px 0 0 ${INST_DEF[b.dataset.k]?INST_DEF[b.dataset.k].color:'#dfe8f5'}`});
   $('#ntListen').onchange=e=>listen=e.target.checked;$('#ntSnap').onchange=e=>snapOn=e.target.checked;
   st.recBpm=bpmLocal();countIn=2;during='visual';wireLatBox($('#sheetbox'));
@@ -5222,14 +5644,18 @@ function newTrackSheet(pre){
     onStop:()=>{if(st.playing)stopAll()}});
   async function finishTrack(A){
     const msg=$('#ntMsg');msg.className='saved';msg.textContent='Convirtiendo a notas…';
-    let ns;try{ns=await convertAudio(A.x,p=>msg.textContent='Convirtiendo a notas… '+Math.round(p*100)+'%')}catch(e){msg.textContent='No se pudo convertir ('+((e&&e.message)||'error')+').';return}
+    let ns,mono=null;
+    if(fuente!=='piano'){try{mono=await convertirMono(A,fuente,t=>msg.textContent=t);ns=filasMono(mono)}catch(e){msg.textContent='No se pudo reconocer la melodía ('+((e&&e.message)||'error')+').';return}
+      if(!ns.length){msg.textContent='No se ha reconocido ninguna nota. Prueba más cerca del micrófono, una nota cada vez.';return}}
+    else try{ns=await convertAudio(A.x,p=>msg.textContent='Convirtiendo a notas… '+Math.round(p*100)+'%')}catch(e){msg.textContent='No se pudo convertir ('+((e&&e.message)||'error')+').';return}
     const origPista=ns.original||null;
     const shift=listen&&PLAY_AT?(tStart+capT0-PLAY_AT):tStart;
     const key=inst==='piano'?'piano':((pistasUsadas().includes(inst)||PISTAS[inst])?crearPista(inst):inst);if(!key){msg.textContent=`Máximo ${MAX_PISTAS} pistas por proyecto.`;return}
     pushUndo();const base=Date.now(),added=[];
     ns.forEach((r,i)=>{const s=r[0]+shift,e=r[1]+shift;if(e<=0)return;
       if(listen&&notes.some(q=>q.p===r[2]&&Math.abs(q.s-s)<.1&&(q.inst||'piano')!==key))return;
-      const n={id:base+i,s:Math.max(0,s),e:Math.max(s+.06,e),p:r[2],v:r[3],h:r[4],doubt:!!r[5],marks:null,color:key==='piano'?null:INST[key].color,inst:key==='piano'?null:key};notes.push(n);added.push(n)});
+      const n={id:base+i,s:Math.max(0,s),e:Math.max(s+.06,e),p:r[2],v:r[3],h:r[4],doubt:!!r[5],marks:null,color:key==='piano'?null:INST[key].color,inst:key==='piano'?null:key};if(r.x)n.x=r.x;notes.push(n);added.push(n)});
+    if(mono&&typeof guardarFuente==='function')guardarFuente(key,A,mono,fuente,shift);
     selSet.clear();added.forEach(n=>selSet.add(n.id));
     if(origPista&&typeof MK!=='undefined'&&MK.Limpieza)TRANSCRIPCIONES.push(registroTranscripcion(origPista,{pista:key,desplazamiento:shift}));
     DUR=Math.max(DUR,...added.map(n=>n.e+1));
@@ -5367,7 +5793,7 @@ function trackBar(){const el=$('#trackBar');if(!el||!IC_EYE)return;st.hide=st.hi
   el.querySelectorAll('[data-deltr]').forEach(b=>b.onclick=()=>{const k=b.dataset.deltr,cnt=notes.filter(n=>(n.inst||'piano')===k).length;
     sheet(`<h3>¿Borrar la pista de ${trackName(k)}?</h3><p>Se quitarán sus ${cnt} notas.${k==='piano'?' La grabación original del piano se silencia para que no siga sonando.':''} Puedes recuperarla con <b>Deshacer</b> (en Notas).</p><button class="cta" type="button" id="trDelYes" style="background:var(--danger);color:#fff">Borrar pista</button>`);
     $('#trDelYes').onclick=()=>{pushUndo();notes=notes.filter(n=>(n.inst||'piano')!==k);st.extraTracks=(st.extraTracks||[]).filter(x=>x!==k);if(k==='piano')st.im.piano=true;if(st.focus===k)st.focus=null;selSet.clear();sel=null;closeSheet();stats();if(typeof mixUI==='function')mixUI();trackBar();restartIfPlaying();toast(`Pista de ${trackName(k)} borrada.`)}});
-  $('#trNew').onclick=()=>newTrackSheet(st.focus||'cello');
+  $('#trNew').onclick=()=>newTrackSheet(st.focus||undefined);
 }
 trackBar();
 /* botón Grabar junto al Play */
@@ -5385,7 +5811,7 @@ const ROOMBUF={};function roomImpulse(r){if(!ROOMBUF[r])ROOMBUF[r]=impulse(ROOMS
 const CH={};
 instBus=function(k){if(!CH[k]){const c={in:ac.createGain(),lp:ac.createBiquadFilter(),auto:ac.createGain(),pan:crearPan(ac),dry:ac.createGain(),wet:ac.createGain(),room:null};c.lp.type='lowpass';
   c.in.connect(c.lp);c.lp.connect(c.auto);c.auto.connect(c.pan.in);c.pan.out.connect(c.dry);c.pan.out.connect(c.wet);c.dry.connect(master);CH[k]=c;instGains[k]=c.in}
- const c=CH[k],t=trackSet(k),v=st.iv[k]??t.vol;c.in.gain.value=sonando(k)?v*1.25:0;c.pan.set(t.pan||0);if(!fxBusy(k,'bri'))c.lp.frequency.value=900*Math.pow(18,t.bright);if(!fxBusy(k,'rev')){c.dry.gain.value=1-t.reverb*.35;c.wet.gain.value=t.reverb*1.4}if(c.room!==t.room){try{c.wet.disconnect()}catch(e){}c.conv=conectarSala(c.wet,t.room);c.room=t.room}return c.in};
+ const c=CH[k],t=trackSet(k),v=st.iv[k]??t.vol;c.in.gain.value=sonando(k)&&!(st.abF&&st.abF[k])?v*1.25:0;c.pan.set(t.pan||0);if(!fxBusy(k,'bri'))c.lp.frequency.value=900*Math.pow(18,t.bright);if(!fxBusy(k,'rev')){c.dry.gain.value=1-t.reverb*.35;c.wet.gain.value=t.reverb*1.4}if(c.room!==t.room){try{c.wet.disconnect()}catch(e){}c.conv=conectarSala(c.wet,t.room);c.room=t.room}return c.in};
 function sndTarget(){return st.focus&&st.focus!=='piano'&&INST[st.focus]?st.focus:null}
 function articLabel(a){return a<.2?'Staccato':a<.42?'Corto':a<.58?'Normal':a<.8?'Ligado':'Legato'}
 function syncSoundPanel(){const k=sndTarget(),isP=!k;
@@ -6260,7 +6686,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.10.8';
+const MK_VERSION='2026.12.10.9';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
@@ -6534,7 +6960,6 @@ function ajSync(){if(!T4_LISTO)return;if(!AJ.prev)ajAmbitoAuto();const P=ajP(),R
   // Partitura: la misma caja debajo de la partitura
   const si=$('#scoreInfo');if(si)ajusteUI(si.parentNode,si.nextSibling);
 })();
-/* guardar y abrir: índices 11–14 de cada nota (os, oe, ps, pe) y los ajustes; las versiones anteriores los ignoran */
 /* guardar y abrir: todo va en d.ajusteRitmico (las versiones anteriores conservan los campos que no conocen).
    notas: [índice, altura, inicio original, fin original, % partitura] · la altura se comprueba al abrir */
 const _projDocT4=projDoc;projDoc=function(extra){const d=_projDocT4(extra);try{if(d&&Array.isArray(d.notas)&&d.notas.length===notes.length){const L=[];
@@ -7076,13 +7501,13 @@ function generalT7(o){
     return {id:k,inst:ins,nombre:nombrePista(k),abrev:ABREV[ins]||nombrePista(k).slice(0,4)+'.',notas,pentagramas:pens,marcas,transporte:pens[0].transporte||0};
   });
   const ton=tonElegida();
-  const gen=MK.Partitura.construirGeneral(partes,{compas:st.meter,compuesto:comp,sub:st.p6.sub==='auto'?'auto':ajSubPartitura(),tresillos:st.p6.tres,voces:st.p6.voces,tonalidad:ton||undefined});
+  const gen=MK.Partitura.construirGeneral(partes,{compas:st.meter,compuesto:comp,sub:st.p6.sub==='auto'?'auto':ajSubPartitura(),tresillos:st.p6.tres,voces:st.p6.voces,tonalidad:ton||undefined,escrita:T7.pref.altura==='escrita'});
   // tempo: el del principio y sus cambios (cuando el pulso es libre y cambia más de un 6 %)
   const bpmCompas=i=>{const m=gen.m0+i,a=T.tiempoDe(Mp,m*st.meter),b=T.tiempoDe(Mp,(m+1)*st.meter);return b>a?st.meter*60/(b-a):GRID.bpm};
   gen.bpm=Math.round(st.pulso==='estimado'?bpmCompas(0):(GRID.bpm||st.bpm));gen.tempos=[];
   if(st.pulso==='estimado'){let ult=gen.bpm;for(let i=1;i<gen.nComp;i++){const b=Math.round(bpmCompas(i));if(Math.abs(b-ult)/ult>=.06){gen.tempos.push({compas:i,bpm:b});ult=b}}}
   gen.titulo=T7.pref.titulo||(CURRENT&&CURRENT.titulo)||$('#title').value||'Sin título';gen.compositor=T7.pref.compositor||'';
-  gen.altura='real';gen.transpositores=partes.filter(p=>p.transporte).map(p=>p.nombre);
+  gen.altura=T7.pref.altura==='escrita'?'escrita':'real';gen.transpositores=partes.filter(p=>p.transporte).map(p=>p.nombre);
   return gen}
 
 async function pdfT7(gen,o){const r=MK.Grabado.grabar(gen,Object.assign({},T7.pref,o||{}));
@@ -7107,6 +7532,7 @@ function abrirExportarPartitura(formato){
    <div id="t7Pdf"><p class="label">Papel</p>${ch('t7Pap',[['A4','A4'],['Carta','Carta (EE. UU.)']],P.papel)}
    <p class="label">Orientación</p>${ch('t7Ori',[['vertical','Vertical'],['horizontal','Horizontal']],P.orientacion)}
    <div class="toggle"><span>Marca discreta «Mont Keys»<small>Pequeña y gris, al pie de cada página</small></span><input type="checkbox" class="sw2" id="t7Marca" ${P.marca?'checked':''}></div></div>
+   <div id="t7AltBox" hidden><p class="label">Altura de los instrumentos transpositores</p>${ch('t7Alt',[['real','Real (como suena)'],['escrita','Escrita para el músico']],P.altura==='escrita'?'escrita':'real')}</div>
    <div id="t7Aviso" class="hint" style="color:#e0b25c;margin:8px 0" hidden></div>
    <p class="label" id="t7PrevLab">3 · Vista previa</p>
    <div id="t7Prev" style="background:#e9e6df;border-radius:10px;padding:8px;text-align:center"><canvas id="t7Can" style="max-width:100%;box-shadow:0 1px 6px rgba(0,0,0,.25);background:#fff"></canvas>
@@ -7116,7 +7542,7 @@ function abrirExportarPartitura(formato){
    <p class="hint" style="margin:6px 0 10px">Exportar no cambia tus notas ni cómo suena la pieza.</p>`);
   const sel=(id,cb)=>$('#'+id).querySelectorAll('.chip').forEach(b=>b.onclick=()=>{$('#'+id).querySelectorAll('.chip').forEach(c=>c.setAttribute('aria-pressed',c===b));cb(b.dataset.k)});
   let t=null;const pronto=()=>{clearTimeout(t);t=setTimeout(rehacerT7,250)};
-  sel('t7Fmt',k=>{T7.formato=k;rehacerT7()});sel('t7Pap',k=>{P.papel=k;T7.pag=0;rehacerT7()});sel('t7Ori',k=>{P.orientacion=k;T7.pag=0;rehacerT7()});
+  sel('t7Fmt',k=>{T7.formato=k;rehacerT7()});sel('t7Alt',k=>{P.altura=k;T7.pag=0;rehacerT7()});sel('t7Pap',k=>{P.papel=k;T7.pag=0;rehacerT7()});sel('t7Ori',k=>{P.orientacion=k;T7.pag=0;rehacerT7()});
   $('#t7Marca').onchange=e=>{P.marca=e.target.checked;rehacerT7()};
   $('#t7Tit').oninput=e=>{P.titulo=e.target.value;pronto()};$('#t7Comp').oninput=e=>{P.compositor=e.target.value;pronto()};
   $('#t7Ant').onclick=()=>{if(T7.pag>0){T7.pag--;pintarT7()}};$('#t7Sig').onclick=()=>{if(T7.res&&T7.pag<T7.res.hojas.length-1){T7.pag++;pintarT7()}};
@@ -7130,7 +7556,8 @@ function rehacerT7(){
   T7.gen=gen;
   const notasTot=gen.partes.reduce((a,p)=>a+p.notas.length,0),av=gen.avisos.length;
   const avisos=[];if(av)avisos.push(`⚠︎ ${av} ${av===1?'nota se escribirá':'notas se escribirán'} con otra duración porque suenan más de dos voces a la vez en una mano. Las notas y el sonido no cambian.`);
-  if(gen.transpositores.length)avisos.push(`ⓘ ${gen.transpositores.join(', ')}: se escribe en altura real (como suena). La escritura transportada para el músico llegará con las partituras por instrumento.`);
+  {const ab=$('#t7AltBox');if(ab)ab.hidden=!gen.transpositores.length}
+  if(gen.transpositores.length)avisos.push(gen.altura==='escrita'?`ⓘ ${gen.transpositores.join(', ')}: altura escrita para el músico (transportada). El sonido y tus notas no cambian.`:`ⓘ ${gen.transpositores.join(', ')}: se escribe en altura real (como suena). Elige «Escrita para el músico» para transportarla.`);
   const a=$('#t7Aviso');a.hidden=!avisos.length;a.innerHTML=avisos.join('<br>');
   if(pdf){try{T7.res=MK.Grabado.grabar(gen,T7.pref);if(T7.pag>=T7.res.hojas.length)T7.pag=0;pintarT7();
       $('#t7Info').textContent=`${gen.partes.length} ${gen.partes.length===1?'pista':'pistas'} · ${gen.nComp} ${gen.nComp===1?'compás':'compases'} · ${notasTot} notas · ${T7.res.stats.paginas} ${T7.res.stats.paginas===1?'página':'páginas'} · ${gen.tonalidad.nombre}`}
@@ -7159,12 +7586,126 @@ async function descargarT7(){
     ve.appendChild(box);$('#t7BtnPdf').onclick=()=>abrirExportarPartitura('pdf');$('#t7BtnXml').onclick=()=>abrirExportarPartitura('xml')}
 })();
 /* preferencias de exportación del proyecto (compositor, papel…) */
-const _projDocT7=projDoc;projDoc=function(extra){const d=_projDocT7(extra);try{const P=T7.pref;if(P.compositor||P.papel!=='A4'||P.orientacion!=='vertical'||!P.marca)d.exportPartitura={v:1,compositor:P.compositor||'',papel:P.papel,orientacion:P.orientacion,marca:!!P.marca};else delete d.exportPartitura}catch(e){}return d};
-const _openPieceT7=openPiece;openPiece=async function(p){const E=p&&p.exportPartitura;T7.pref={compositor:E&&E.compositor||'',papel:E&&E.papel==='Carta'?'Carta':'A4',orientacion:E&&E.orientacion==='horizontal'?'horizontal':'vertical',marca:!E||E.marca!==false};await _openPieceT7(p)};
+const _projDocT7=projDoc;projDoc=function(extra){const d=_projDocT7(extra);try{const P=T7.pref;if(P.compositor||P.papel!=='A4'||P.orientacion!=='vertical'||!P.marca||P.altura==='escrita')d.exportPartitura={v:1,compositor:P.compositor||'',papel:P.papel,orientacion:P.orientacion,marca:!!P.marca,...(P.altura==='escrita'?{altura:'escrita'}:{})};else delete d.exportPartitura}catch(e){}return d};
+const _openPieceT7=openPiece;openPiece=async function(p){const E=p&&p.exportPartitura;T7.pref={compositor:E&&E.compositor||'',papel:E&&E.papel==='Carta'?'Carta':'A4',orientacion:E&&E.orientacion==='horizontal'?'horizontal':'vertical',marca:!E||E.marca!==false,altura:E&&E.altura==='escrita'?'escrita':'real'};await _openPieceT7(p)};
 const _openExampleT7=openExample;openExample=async function(){T7.pref={compositor:'',papel:'A4',orientacion:'vertical',marca:true};await _openExampleT7()};
 $('#exPiece').onclick=openExample;
 if(window.__mk)Object.assign(window.__mk,{T7,generalT7,pdfT7,xmlT7,abrirExportarPartitura,marcasT7});
 T7_LISTO=true;
+
+/* =================== T10 · otros instrumentos (reconocimiento monofónico, independiente del motor de piano) =================== */
+let FUENTES={},BUF_FUENTE={},FUENTE_PREF=null;st.abF={};if(!st.vista)st.vista='piano';if(st.verExpr==null)st.verExpr=true;
+const PERF_MONO=()=>(typeof MK!=='undefined'&&MK.Monofonico)?MK.Monofonico.PERFILES:{};
+const ORDEN_FUENTES=['flauta','piccolo','clarinete','oboe','violin','viola','cello','trompeta','trompa','general'];
+const escT10=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function nombreFuente(k){return k==='piano'?'Piano':((PERF_MONO()[k]||{}).nombre||k)}
+function fuenteVirtual(k){const P=PERF_MONO()[k];return P&&INST[P.virtual]?P.virtual:'strings'}
+function marcarCambio(){if(CURRENT&&CURRENT.id){dirty=true;setSaveState('Cambios sin guardar');markDirtyAuto()}}
+/* chips «¿con qué instrumento tocas?» (piano = motor polifónico de siempre) */
+function cablearFuente(box,info,intro,get,set,sinPiano){
+  const corto=k=>k==='general'?'Otro (general)':nombreFuente(k);
+  chips(box,[...(sinPiano?[]:[['piano','Piano']]),...ORDEN_FUENTES.map(k=>[k,corto(k)])],null,k=>{set(k);FUENTE_PREF=k;pintar()});
+  const pintar=()=>{const k=get(),P=PERF_MONO()[k];box.querySelectorAll('.chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));
+    if(info)info.innerHTML=k==='piano'?'Motor de piano: varias notas a la vez.':`<b>Reconocimiento de melodías</b>: una nota cada vez (no reconoce acordes de este instrumento todavía).${P&&P.nota?' '+escT10(P.nota)+'.':''} Tu grabación original se guarda para compararla.`;
+    if(intro)intro.textContent=k==='piano'?'Toca en tu piano la parte del nuevo instrumento mientras escuchas lo que ya tienes. La app la convierte y la suena con el instrumento elegido.':`Toca la melodía con ${k==='general'?'tu instrumento':'tu '+nombreFuente(k).toLowerCase()} mientras escuchas lo que ya tienes. La app reconoce las notas y su expresión y las hace sonar con el instrumento virtual que elijas.`};
+  pintar()}
+/* reconocimiento en segundo plano (Web Worker); si el navegador no lo permite, en la página */
+async function convertirMono(A,perfil,onMsg){const t0=performance.now();if(onMsg)onMsg('Reconociendo la melodía…');let r;
+  try{r=await MK.Monofonico.enSegundoPlano(A.x,A.sr,perfil,{})}catch(e){const q=MK.Monofonico.transcribir(A.x,A.sr,perfil,{});r={notas:q.notas,curva:MK.Monofonico.curva(q.analisis),ms:q.ms,metodo:q.metodo,perfil:q.perfil,ruido:q.analisis.ruido,enPagina:true}}
+  r.segundos=+((performance.now()-t0)/1000).toFixed(2);window._monoUltimo=r;return r}
+function filasMono(r){return r.notas.map(n=>{const a=[n.s,n.e,n.p,n.v,'R',0];a.x=n.x;return a})}
+function bufferDe(A){try{const b=ac.createBuffer(1,A.x.length,A.sr);b.copyToChannel(Float32Array.from(A.x),0);return b}catch(e){return null}}
+function fichaFuente(A,mono,fuente,shift){return {instrumento:fuente,metodo:mono.metodo||'pyin',version:MK_VERSION,desplazamiento:+(shift||0).toFixed(3),duracion:+((A.dur||A.x.length/A.sr)).toFixed(2),
+  notas:mono.notas.map(n=>[n.s,n.e,n.p,n.v]),curva:mono.curva||null,audio:null,fecha:new Date().toISOString()}}
+/* capa grabada con otro instrumento: detecciones originales + audio original (para comparar) */
+function guardarFuente(key,A,mono,fuente,shift){
+  FUENTES[key]=fichaFuente(A,mono,fuente,shift);BUF_FUENTE[key]=bufferDe(A);marcarCambio();
+  if(W.assets)(async()=>{try{const a=await W.assets.upload(wavBlob(A.x,A.sr),{type:'audio/wav'});if(FUENTES[key]){FUENTES[key].audio=a.id;marcarCambio()}}catch(e){console.warn('T10 audio',e)}})()}
+async function cargarFuente(k){if(BUF_FUENTE[k])return BUF_FUENTE[k];const F=FUENTES[k];if(!F||!F.audio)return null;try{await ensureAudio();BUF_FUENTE[k]=await decodificar(await audioBytes(F.audio))}catch(e){BUF_FUENTE[k]=null}return BUF_FUENTE[k]}
+/* A/B: la grabación original o el instrumento virtual, en la misma pista */
+async function abFuente(k){st.abF=st.abF||{};if(st.abF[k])delete st.abF[k];else{const b=await cargarFuente(k);if(!b){toast('No encuentro la grabación original de esta pista.');return}st.abF[k]=true}
+  if(typeof applyTrackMixT10==='function')applyTrackMixT10();restartIfPlaying();mixUI();toast(st.abF[k]?`Escuchas tu grabación original (${nombreFuente(FUENTES[k].instrumento).toLowerCase()}).`:`Escuchas el instrumento virtual (${nombrePista(k)}).`)}
+function applyTrackMixT10(){try{if(typeof applyMix==='function')applyMix();if(typeof CH!=='undefined')for(const k in CH){const c=CH[k],t=trackSet(k),v=st.iv[k]??t.vol;c.in.gain.value=sonando(k)&&!(st.abF&&st.abF[k])?v*1.25:0}}catch(e){}}
+{const _playT10=play;play=async function(){await _playT10();try{for(const k in (st.abF||{})){const b=BUF_FUENTE[k];if(!st.abF[k]||!b||!sonando(k))continue;
+  const off=(FUENTES[k]&&FUENTES[k].desplazamiento)||0,desde=Math.max(0,st.t-off);if(desde>=b.duration)continue;
+  const s=ac.createBufferSource();s.buffer=b;const g=ac.createGain();g.gain.value=(st.iv[k]??trackSet(k).vol);s.connect(g);g.connect(master);s.start(RELOJ0+Math.max(0,off-st.t),desde);live.push(s)}
+  applyTrackMixT10()}catch(e){console.warn('T10 A/B',e)}}}
+{const _mixT10=mixUI;mixUI=function(){_mixT10();const el=$('#mixList');if(!el)return;el.querySelectorAll('.mxs').forEach(d=>{const b=d.querySelector('[data-lib]'),k=b&&b.dataset.lib;if(!k||!FUENTES[k])return;
+  const L=d.querySelector('.mxs-links');if(!L||L.querySelector('[data-abf]'))return;const x=document.createElement('button');x.type='button';x.dataset.abf=k;const F=FUENTES[k];
+  x.textContent=`A/B → ${st.abF[k]?'virtual':'original'}`;x.setAttribute('aria-label',`Comparar tu grabación de ${nombreFuente(F.instrumento)} con el instrumento virtual`);x.onclick=()=>abFuente(k);L.appendChild(x);
+  const sm=b.querySelector('small');if(sm&&!sm.dataset.t10){sm.dataset.t10=1;sm.textContent+=` · grabado con ${nombreFuente(F.instrumento).toLowerCase()}`}})}}
+/* exportar (WAV/MP4): siempre con los instrumentos virtuales; el A/B se suspende durante la exportación */
+{const _moT10=mezclaOffline;mezclaOffline=async function(...a){const ab=st.abF;st.abF={};try{return await _moT10(...a)}finally{st.abF=ab;applyTrackMixT10()}}}
+/* abrir / guardar: fuentes y expresión (índice 11) */
+{const _opT10=openPiece;openPiece=async function(p){FUENTES=p&&p.fuentes&&typeof p.fuentes==='object'?JSON.parse(JSON.stringify(p.fuentes)):{};BUF_FUENTE={};st.abF={};await _opT10(p)}}
+{const _oeT10=openExample;openExample=async function(){FUENTES={};BUF_FUENTE={};st.abF={};await _oeT10()}}
+{const _pdT10=projDoc;projDoc=function(extra){const d=_pdT10(extra);if(Object.keys(FUENTES).length)d.fuentes=FUENTES;else delete d.fuentes;
+  if(Array.isArray(d.notas)&&d.notas.length===notes.length)notes.forEach((n,i)=>{if(n.x&&Array.isArray(d.notas[i])){const a=d.notas[i].slice();while(a.length<11)a.push(null);a[11]=n.x;d.notas[i]=a}});return d}}
+/* nueva pieza grabada con otro instrumento: 1 instrumento · 2 grabar o importar · 3 ver las notas · 4 instrumento virtual · 5 más capas */
+function recInstrumento(){
+  if(st.playing)stopAll();let fuente=FUENTE_PREF&&FUENTE_PREF!=='piano'?FUENTE_PREF:'flauta',inst=fuenteVirtual(fuente),instElegido=false,A=null,F=null,mono=null;
+  sheet(`<h3>Grabar otro instrumento <span class="badge warn" style="font-size:10px;vertical-align:middle">Beta</span></h3>
+   <p class="hint" style="margin:0">Para melodías: toca <b>una nota cada vez</b>. No hace falta calibrar.</p>
+   <label class="label" for="iTitle">Título</label><input class="inp" id="iTitle" placeholder="Ej.: Melodía para flauta">
+   <p class="label" style="margin:0">1 · ¿Qué instrumento vas a grabar?</p><div class="chips" id="iFuente"></div><p class="hint" id="iFuenteInfo" style="margin:0"></p>
+   <p class="label" style="margin:0">2 · Graba o importa</p><div id="iMic"></div><label class="recbtn alt" for="iFile">O elegir una grabación ya hecha</label><input type="file" id="iFile" accept="audio/*,video/*" hidden>
+   <p class="saved" id="iMsg" role="status"></p><div id="iRes" hidden>
+    <p class="label" style="margin:0">4 · Sonará como (puedes cambiarlo cuando quieras)</p><div class="chips" id="iInst"></div>
+    <button class="cta" type="button" id="iVer">3 · Ver las notas</button>
+    <p class="hint">5 · Para añadir otra capa (otro instrumento o tu piano): <b>Sonido → Grabar otra pista</b>.</p></div>`);
+  cablearFuente($('#iFuente'),$('#iFuenteInfo'),null,()=>fuente,k=>{fuente=k;if(!instElegido){inst=fuenteVirtual(k);marcarInst()}},true);
+  chips($('#iInst'),[['piano','Piano'],...instOpciones()],null,k=>{inst=k;instElegido=true;marcarInst();previewInst(k)});
+  const marcarInst=()=>$$('#iInst .chip').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.k===inst);b.style.boxShadow=`inset 3px 0 0 ${INST_DEF[b.dataset.k]?INST_DEF[b.dataset.k].color:'#dfe8f5'}`});marcarInst();
+  const msg=$('#iMsg');
+  const listo=async(Ax,f)=>{A=Ax;F=f;msg.className='saved';msg.textContent='Reconociendo la melodía…';$('#iRes').hidden=true;
+    try{mono=await convertirMono(A,fuente,t=>msg.textContent=t)}catch(e){msg.textContent='No se pudo reconocer ('+((e&&e.message)||'error')+').';return}
+    const n=mono.notas.length;if(!n){msg.textContent='No se ha reconocido ninguna nota. Prueba más cerca del micrófono, una nota cada vez.';return}
+    const vib=mono.notas.filter(q=>q.x&&q.x.vib).length,leg=mono.notas.filter(q=>q.x&&q.x.art==='legato').length;
+    msg.className='saved ok';msg.textContent=`✓ ${n} notas reconocidas en ${String(mono.segundos).replace('.',',')} s${vib?` · ${vib} con vibrato`:''}${leg?` · ${leg} ligadas`:''}.`;$('#iRes').hidden=false};
+  $('#iFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;msg.textContent='Leyendo la grabación…';let Ax;try{Ax=await wDecode(f)}catch(err){Ax=await wLiveAsk(f,msg);if(!Ax)return}listo(Ax,f)};
+  micUI($('#iMic'),Ax=>listo(Ax,null),{max:600,label:'Grabar'});
+  $('#iVer').onclick=async()=>{if(!A||!mono)return;$('#iVer').disabled=true;try{await crearPiezaMono(($('#iTitle').value||'').trim()||(`${nombreFuente(fuente)} · `+new Date().toLocaleDateString('es')),fuente,inst,A,mono,F)}finally{const b=$('#iVer');if(b)b.disabled=false}}}
+async function crearPiezaMono(titulo,fuente,inst,A,mono,f){
+  const key=inst,pno=key==='piano',color=pno?null:(INST[key]?INST[key].color:null);
+  const filas=mono.notas.map(n=>{const a=[n.s,n.e,n.p,n.v,'R',0,null,color,pno?null:key];if(n.x)a.push(null,null,n.x);return a});
+  const fu={[key]:fichaFuente(A,mono,fuente,0)};
+  if(W.db&&W.assets){try{const ab0=audioParaGuardar(f,A),a=await W.assets.upload(ab0,{type:ab0.type||'audio/wav'});fu[key].audio=a.id}catch(e){}}
+  const docData={titulo,modo:'instrumento',instrumento:fuente,duracion:+A.dur.toFixed(1),bpm:null,compas:st.meter,estado:'lista',notas:filas,fuentes:fu,motor:'mont-keys-monofonico',segundos_conversion:mono.segundos,creado:new Date().toISOString()};
+  let id=null;if(W.db){id='k'+Date.now().toString(36);try{await W.db.doc('piezas/'+id).set(docData)}catch(e){id=null}}
+  closeSheet();await openPiece({id,...docData});BUF_FUENTE[key]=bufferDe(A);
+  toast(`Tu ${fuente==='general'?'melodía':nombreFuente(fuente).toLowerCase()} suena ahora como ${pno?'piano':nombreInst(instDe(key))}. Cámbialo tocando el nombre de la pista en Sonido.`)}
+{const b=document.getElementById('recInst');if(b)b.onclick=()=>recInstrumento()}
+/* expresión de la nota seleccionada: ver y corregir (detectada · estimada · manual) */
+(function(){const ed=$('#eSelTxt');if(!ed)return;const caja=ed.closest('.box');const d=document.createElement('div');d.className='box';d.id='xBox';d.hidden=true;
+  d.innerHTML=`<p class="label" style="margin:0">Expresión de la nota</p><div id="xList" style="display:flex;flex-direction:column;gap:4px;margin:6px 0"></div>
+   <p class="label" style="margin:0">Articulación</p><div class="chips" id="xArt"><button class="chip" type="button" data-xa="normal">Normal</button><button class="chip" type="button" data-xa="legato">Ligada</button><button class="chip" type="button" data-xa="staccato">Staccato</button></div>
+   <div class="toggle"><span>Vibrato<small id="xVibTxt"></small></span><input type="checkbox" class="sw2" id="xVib"></div>
+   <button class="ghost" type="button" id="xQuitar" style="text-align:center">Quitar entrada, caída y desafinación</button>
+   <p class="hint" style="margin:4px 0 0"><b>Detectada</b>: medida en tu grabación. <b>Estimada</b>: calculada; depende del micrófono. <b>Manual</b>: corregida por ti. Corregir la expresión no cambia la altura ni el ritmo.</p>`;
+  caja.parentNode.insertBefore(d,caja.nextSibling);
+  d.querySelectorAll('[data-xa]').forEach(b=>b.onclick=()=>editNote(n=>{n.x=n.x||{};const k=b.dataset.xa;if(k==='normal')delete n.x.art;else n.x.art=k;n.x.artManual=true;pintarExpr()}));
+  $('#xVib').onchange=e=>{const on=e.target.checked;editNote(n=>{n.x=n.x||{};if(n.x.vib){n.x.vib.off=!on;n.x.vib.manual=true}else if(on)n.x.vib={hz:5.5,c:20,manual:true};pintarExpr()})};
+  $('#xQuitar').onclick=()=>editNote(n=>{if(!n.x)return;delete n.x.bendIni;delete n.x.bendFin;n.x.cents=0;pintarExpr()})})();
+function pintarExpr(){const box=$('#xBox');if(!box)return;const n=selNote(),X=n&&n.x;box.hidden=!X;if(!X)return;
+  const L=MK.Monofonico.describir(X);$('#xList').innerHTML=L.map(it=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px"><span>${escT10(it.t)}</span><span class="badge${/manual/.test(it.fuente)?' pro':/estim|poco/.test(it.fuente)?' warn':''}" style="font-size:10px">${escT10(it.fuente)}</span></div>`).join('')||'<small style="opacity:.7">Sin expresión destacable.</small>';
+  const art=X.art||'normal';box.querySelectorAll('[data-xa]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.xa===art));
+  $('#xVib').checked=!!(X.vib&&!X.vib.off);$('#xVibTxt').textContent=X.vib?`${String(X.vib.hz).replace('.',',')} Hz · ±${X.vib.c} cents${X.vib.manual?' · manual':''}${X.vib.off?' · desactivado':''}`:'No detectado'}
+/* altura escrita de los instrumentos transpositores, junto a la nota seleccionada */
+function escritaDe(n){const id=n&&(n.inst?instDe(n.inst):'piano'),I=MK.Partitura&&MK.Partitura.INSTR[id];if(!I||!I.transporte)return '';const q=n.p+I.transporte;return ` · escrita ${NAMES[q%12]}${Math.floor(q/12)-1} (${I.nota||'transpositor'})`}
+{const _spT10=selPanel;selPanel=function(){_spT10();pintarExpr();const n=selNote(),t=escritaDe(n);if(t)['#eSelTxt','#sSelTxt'].forEach(id=>{const el=$(id);if(el&&!el.dataset.t10x)el.insertAdjacentHTML('beforeend',`<span data-t10e>${escT10(t)}</span>`)})}}
+/* vistas: Piano View · Melody View · Horizontal Flow (las mismas notas y colores por pista) */
+{const _eaT10=escenaApp;escenaApp=function(extra){const e=_eaT10(extra);e.vista=st.vista||'piano';e.notas=Object.assign({},e.notas,{expresion:st.verExpr!==false});return e}}
+(function(){const pv=$('#p-visual');if(!pv)return;const d=document.createElement('div');
+  d.innerHTML=`<p class="label">Vista</p><div class="chips" id="vistaSel"><button class="chip" type="button" data-k="piano">Piano View</button><button class="chip" type="button" data-k="melodia">Melody View</button><button class="chip" type="button" data-k="flujo">Horizontal Flow</button></div>
+   <p class="hint" id="vistaInfo" style="margin:2px 0 6px"></p>
+   <div class="toggle"><span>Mostrar la expresión<small>Vibrato (línea ondulada), entradas desde abajo, ligados y staccato de las melodías grabadas</small></span><input type="checkbox" class="sw2" id="verExpr"></div>`;
+  pv.insertBefore(d,pv.firstChild);
+  const INFO={piano:'Teclado tradicional con notas que caen.',melodia:'Sin teclado: un carril por nota, solo en el registro que usa la pieza.',flujo:'Las notas avanzan de derecha a izquierda, con el nombre de cada nota.'};
+  const pintar=()=>{$$('#vistaSel .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===(st.vista||'piano')));$('#vistaInfo').textContent=INFO[st.vista||'piano'];$('#verExpr').checked=st.verExpr!==false};
+  $$('#vistaSel .chip').forEach(b=>b.onclick=()=>{st.vista=b.dataset.k;pintar();marcarCambio()});$('#verExpr').onchange=e=>{st.verExpr=e.target.checked;marcarCambio()};pintar();window._pintarVista=pintar})();
+{const _gsT10=getSettings;getSettings=function(){const a=_gsT10();if(st.vista&&st.vista!=='piano')a.vista=st.vista;if(st.verExpr===false)a.verExpr=false;return a}}
+{const _asT10=applySettings;applySettings=function(a){_asT10(a);st.vista=a&&['piano','melodia','flujo'].includes(a.vista)?a.vista:'piano';st.verExpr=!(a&&a.verExpr===false);if(window._pintarVista)window._pintarVista()}}
+if(window.__mk)Object.assign(window.__mk,{convertirMono,crearPiezaMono,recInstrumento,abFuente,FUENTES:()=>FUENTES,BUF_FUENTE:()=>BUF_FUENTE,guardarFuente,selNota:id=>{sel=id;selPanel()}});
 
 qSync();
 syncVisual();
