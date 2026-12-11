@@ -245,21 +245,21 @@ div.li{cursor:default}
 
 <div class="page">
   <section class="notes">
-    <h1>Mont Keys, prototipo</h1>
-    <p class="lede">Una app para pianistas que componen en su instrumento, sin DAW ni MIDI. Tocas, la app escucha y crea el vídeo de notas que caen. Aquí puedes probar cómo se vería y se usaría, con una grabación real de piano.</p>
+    <h1>Mont Keys</h1>
+    <p class="lede">Una app para componer tocando tu instrumento, sin DAW ni MIDI. Tocas el piano u otro instrumento melódico (flauta, violín, clarinete, trompeta…), la app escucha, escribe las notas y crea el vídeo de notas que caen, la partitura y la mezcla con otros instrumentos.</p>
     <h2>Pruébalo</h2>
     <ul>
-      <li>En <b>Inicio</b>, toca la grabación de ejemplo o uno de los dos modos de grabar.</li>
+      <li>En <b>Inicio</b>, graba o elige una grabación: «Escuchar el piano» o «Otro instrumento». También puedes abrir la grabación de ejemplo.</li>
       <li>En <b>Estudio</b>, pulsa ▶. En <b>Visual</b> eliges plantilla, colores, efectos y fondo.</li>
-      <li>En <b>Sonido</b> cambias el piano y ajustas pedal, reverb y brillo.</li>
-      <li>En <b>Notas</b> puedes arrastrar, borrar o añadir notas. Las amarillas son las que la IA marcaría como dudosas.</li>
+      <li>En <b>Sonido</b> eliges el instrumento de cada pista, añades capas y ajustas la mezcla.</li>
+      <li>En <b>Notas</b> puedes arrastrar, borrar o añadir notas, y en <b>Partitura</b> ver y exportar la partitura general y las partes.</li>
     </ul>
-    <h2>Qué es real y qué está simulado</h2>
+    <h2>Qué conviene saber</h2>
     <ul>
-      <li><span class="tag real">Real</span>Las 72 notas las detectó la IA a partir del sonido de tu vídeo de 12 s. El piano "Original" es tu grabación.</li>
-      <li><span class="tag sim">Simulado</span>Grabar y exportar. El navegador no deja usar el micrófono ni la cámara aquí.</li>
-      <li><span class="tag sim">Simulado</span>Los otros pianos son sintéticos y suenan básicos. En la app serán muestras reales, incluidos los sonidos que grabes de tu piano.</li>
-      <li><span class="tag sim">Ejemplo</span>Las notas dudosas y los precios de Pro son ilustrativos.</li>
+      <li><span class="tag real">Real</span>El reconocimiento de notas se hace dentro de tu dispositivo, sin enviar el audio a ningún servidor.</li>
+      <li><span class="tag sim">Beta</span>«Otro instrumento» reconoce melodías de una nota cada vez. «Vídeo + sonido» usa solo el audio del vídeo.</li>
+      <li><span class="tag sim">Beta</span>Los instrumentos virtuales son sintetizados. Puedes usar la grabación original como una pista más.</li>
+      <li><span class="tag sim">Ejemplo</span>Los precios de Pro son ilustrativos.</li>
     </ul>
     <h2>Nombre</h2>
     <ul><li>"Mont Keys" es un nombre provisional, ligado a Mont Sounds. Lo podemos cambiar.</li></ul>
@@ -272,7 +272,7 @@ div.li{cursor:default}
 
         <!-- HOME -->
         <section class="view" id="v-home">
-          <div><p class="hello">¿Qué vas a tocar hoy?</p><p class="sub">Elige cómo quieres grabar tu piano.</p></div>
+          <div><p class="hello">¿Qué vas a tocar hoy?</p><p class="sub">Elige cómo quieres grabar: tu piano u otro instrumento.</p></div>
           <a class="banner" id="learnDoor" href="aprender/" style="text-decoration:none;color:inherit;border-color:rgba(232,194,122,.45);background:linear-gradient(135deg,rgba(142,43,43,.35),rgba(232,194,122,.12))"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="#e8c27a" stroke-width="1.8" stroke-linejoin="round"><path d="M9 4l6 2 6-2v16l-6 2-6-2-6 2V6z"/><path d="M9 4v16M15 6v16"/></svg><span><b>Aprender música</b> <small style="font-size:10px;padding:1px 6px;border-radius:6px;background:#e8c27a;color:#2b1d08;font-weight:800">BETA</small><br><small>Un viaje por los mundos de la música, empezando en Florencia</small></span></a>
           <button class="banner" type="button" id="startSetup"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="#f2c14e" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3.5"/></svg><span><b>Primera vez: conoce tu piano</b><span id="setupSub">Opcional: rápida (2 min, recomendada) o completa (6 min). La app aprende cómo suena tu piano.</span></span></button>
           <button class="mode" data-rec="audio" type="button">
@@ -285,10 +285,10 @@ div.li{cursor:default}
           </button>
           <button class="mode" id="recInst" type="button">
             <span class="ic"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg></span>
-            <span><h3>Otro instrumento</h3><p>Flauta, violín, clarinete, trompeta… Graba una melodía (una nota cada vez) y conviértela en cualquiera de los 19 instrumentos.</p><span class="badge warn">Nuevo · Beta</span></span>
+            <span><h3>Otro instrumento</h3><p>Flauta, violín, clarinete, trompeta… Graba una melodía (una nota cada vez) y conviértela en otro instrumento: piano, cuerdas, maderas, metales o celesta.</p><span class="badge warn">Nuevo · Beta</span></span>
           </button>
           <div class="row-btns">
-            <button class="ghost" type="button" data-toast="En la app podrás importar un audio, un vídeo o una nota de voz.">Importar<small>Audio, vídeo o nota de voz</small></button>
+            <button class="ghost" type="button" data-toast="Para usar un audio, un vídeo o una nota de voz que ya tienes, entra en «Escuchar el piano» u «Otro instrumento» y elige la grabación.">Importar<small>Audio, vídeo o nota de voz</small></button>
             <button class="ghost" type="button" data-sheet="calib">Calibrar mi piano<small>Opcional · rápida (2 min, recomendada) o completa</small></button>
           </div>
           <p class="label">Mis piezas</p>
@@ -420,7 +420,7 @@ div.li{cursor:default}
           </div>
           <p class="label">Legal y ayuda</p>
           <div class="list" id="legal"></div>
-          <p class="hint" style="text-align:center">Mont Keys · prototipo 0.1 · © 2026 Santiago Agramont</p>
+          <p class="hint" style="text-align:center">Mont Keys · © 2026 Santiago Agramont</p>
         </section>
       </div>
 
@@ -1285,7 +1285,7 @@ self.onmessage=async e=>{
   const d=e.data;
   try{
     if(d.tipo==='iniciar'){
-      try{importScripts(d.tfUrl)}catch(err){importScripts(d.tfCdn)}
+      importScripts(d.tfUrl);   // TensorFlow.js de la propia web (sin CDN externo desde T12)
       let ok=false;try{ok=await tf.setBackend('webgl')}catch(err){}
       if(!ok){try{await tf.setBackend('cpu')}catch(err){}}
       await tf.ready();
@@ -1318,7 +1318,7 @@ self.onmessage=async e=>{
           else if (d.tipo === 'error') { delete pendientes[d.id]; p.ko(new Error(d.msg)); }
         };
         worker.onerror = e => { clearTimeout(t); ko(new Error(e.message || 'error en el Worker')); };
-        worker.postMessage({ tipo: 'iniciar', J: fuentes.J, W: fuentes.W, tfUrl: fuentes.tfUrl, tfCdn: fuentes.tfCdn || fuentes.tfUrl }, [fuentes.W]);
+        worker.postMessage({ tipo: 'iniciar', J: fuentes.J, W: fuentes.W, tfUrl: fuentes.tfUrl }, [fuentes.W]);
       } catch (e) { ko(e); }
     });
     listo.catch(() => {});
@@ -4251,7 +4251,7 @@ $('#vib').onchange=e=>{st.vib=e.target.checked;toast(st.vib?'El móvil vibrará 
 function buildPianos(){
   $('#pianos').innerHTML=Object.entries(PIANOS).map(([k,v])=>`<button class="pn" type="button" data-pn="${k}" aria-pressed="${k===st.piano}"><span>${v.name}<small>${v.desc}</small></span><span class="dot"></span></button>`).join('')+`<button class="pn add" type="button" id="addPiano"><span>+ Grabar mi propio piano<small>Sube los sonidos de tu piano</small></span></button>`;
   $$('.pn[data-pn]').forEach(b=>b.onclick=()=>{st.piano=b.dataset.pn;buildPianos();syncPedal();restartIfPlaying()});
-  $('#addPiano').onclick=()=>toast('En la app podrás grabar o subir los sonidos de tu piano y usarlo como un piano más.');
+  $('#addPiano').onclick=()=>toast('Grabar los sonidos de tu propio piano para usarlo como instrumento todavía no está disponible.');
 }
 function syncPedal(){const off=st.piano==='orig';$('#s-pedal').classList.toggle('off',off);$('#pedal').disabled=off;$('#pedalHint').hidden=!off}
 buildPianos();syncPedal();
@@ -4730,7 +4730,7 @@ function wAnalyze(step,A){
   else if(step.check==='onsets'&&step.anyN){cells.push(['Golpes detectados',String(on.length)],['Distancia al ruido',(b.peak-b.noise).toFixed(0)+' dB']);if(!v)v=on.length>=4&&on.length<=8?['ok',`Detecté ${on.length} La. Tu teclado debe tener unas ${on.length>=8?88:on.length>=6?76:on.length===5?61:49} teclas.`]:['warn',`Detecté ${on.length} golpes. Esperaba entre 4 y 8. Puedes repetir.`]}
   else if(step.check==='onsets'){cells.push(['Golpes detectados',`${on.length} de ${step.expectN}`],['Distancia al ruido',(b.peak-b.noise).toFixed(0)+' dB']);
     if(!v)v=on.length===step.expectN?['ok','Perfecto: detecté todos los golpes.']:Math.abs(on.length-step.expectN)<=1?['warn',`Detecté ${on.length} golpes de ${step.expectN}. Está bien; deja algo más de espacio entre notas si repites.`]:['warn',`Detecté ${on.length} golpes de ${step.expectN}. Puede que fueran muy seguidos o muy suaves. Puedes repetir.`]}
-  else if(step.check==='dyn'){const top=[...on].sort((a,c)=>c.lvl-a.lvl).slice(0,3).sort((a,c)=>a.t-c.t);if(top.length===3){const lv=top.map(o=>o.lvl);m.niveles=lv.map(l=>+l.toFixed(1));const rg=Math.max(...lv)-Math.min(...lv);m.rango_dB=+rg.toFixed(1);cells.push(['Suave · medio · fuerte',lv.map(l=>l.toFixed(0)).join(' · ')],['Rango dinámico',rg.toFixed(0)+' dB']);if(!v)v=rg>12?['ok','Buen contraste entre suave y fuerte.']:['warn','Casi no hay diferencia entre suave y fuerte. Al grabar en vídeo, el iPhone iguala el volumen automáticamente. Exagera el contraste o usa Notas de voz. En la app real esto se desactiva.']}
+  else if(step.check==='dyn'){const top=[...on].sort((a,c)=>c.lvl-a.lvl).slice(0,3).sort((a,c)=>a.t-c.t);if(top.length===3){const lv=top.map(o=>o.lvl);m.niveles=lv.map(l=>+l.toFixed(1));const rg=Math.max(...lv)-Math.min(...lv);m.rango_dB=+rg.toFixed(1);cells.push(['Suave · medio · fuerte',lv.map(l=>l.toFixed(0)).join(' · ')],['Rango dinámico',rg.toFixed(0)+' dB']);if(!v)v=rg>12?['ok','Buen contraste entre suave y fuerte.']:['warn','Casi no hay diferencia entre suave y fuerte. Al grabar en vídeo, el iPhone iguala el volumen automáticamente. Exagera el contraste o usa Notas de voz.']}
     else{cells.push(['Golpes detectados',String(on.length)]);if(!v)v=['warn','Esperaba 3 golpes. Repite dejando 2 segundos entre cada uno.']}}
   else if(step.check==='decay'){let mi=0;for(let i=0;i<b.r.length;i++)if(b.r[i]>b.r[mi])mi=i;const target=Math.max(b.r[mi]-40,b.noise+4);let j=mi;while(j<b.r.length&&b.r[j]>target)j++;const T=(j-mi)*b.hop/sr;m.decaimiento_s=+T.toFixed(2);cells.push(['Se apaga en',T.toFixed(1)+' s'],['Ruido',b.noise.toFixed(0)+' dB']);if(!v)v=T>6?['warn','La sala tiene bastante resonancia o eco. Una alfombra o cortinas ayudan.']:['ok','Medido. La app usará este tiempo para no confundir la resonancia con notas nuevas.']}
   else if(step.check==='piece'){const dens=on.length/Math.max(1,dur);m.golpes_por_s=+dens.toFixed(2);cells.push(['Golpes por segundo',dens.toFixed(1)],['Distancia al ruido',(b.peak-b.noise).toFixed(0)+' dB']);if(!v)v=dur<20?['warn','Es una toma corta. Lo ideal es cerca de 1 minuto.']:['ok','Toma recibida. Se guarda en tu dispositivo junto con las demás.']}
@@ -4794,7 +4794,7 @@ function wRender(){
     <div class="checks">${[['El borde de abajo del móvil (donde está el micrófono) apunta al piano'],['El móvil <b>no</b> está encima del piano ni en el atril (la madera vibra)'],['Sin funda que tape el micrófono'],['Modo No molestar activado (sin notificaciones ni vibraciones)'],['Ventanas cerradas, sin ventilador ni aire acondicionado'],['Nada de auriculares Bluetooth conectados']].map((c,k)=>`<label class="check"><input type="checkbox" id="wc${k}"><span>${c[0]}</span></label>`).join('')}</div>`+nav('Listo')}
   else if(step.kind==='rec'||step.kind==='camera'){const cam=step.kind==='camera';
     body=`<h2>${step.title}</h2>${step.keys&&step.keys.length?'<canvas class="mini" id="wMini"></canvas>':''}<p class="inst">${step.inst}</p>${step.keys&&step.keys.length&&step.check!=='decay'?'<p class="hint"><b>Cada nota o acorde: púlsalo, mantenlo 2 segundos y suéltalo.</b> Espera 1 segundo en silencio antes del siguiente. Al terminar, espera 2 segundos antes de parar la grabación. Do4 es el Do central (en Logic se llama C3).</p>':''}<p class="why">${step.why}</p>
-    ${step.check==='piece'?`<p class="hint warn">En este prototipo, la cámara del móvil no deja sonar el metrónomo de la app mientras grabas. Usa un metrónomo aparte a ${st.recBpm} BPM (el del piano u otro móvil). En la app real sonará y se verá dentro.</p>`:''}
+    ${step.check==='piece'?`<p class="hint warn">Mientras grabas con la cámara, el móvil no deja sonar el metrónomo de la app. Usa un metrónomo aparte a ${st.recBpm} BPM (el del piano u otro móvil).</p>`:''}
     ${cam?`<label class="recbtn" for="wFile"><span class="dot"></span>${done?'Grabar de nuevo':'Grabar vídeo'}</label><input type="file" id="wFile" accept="video/*" capture="environment" hidden>`:'<div id="wMic"></div><input type="file" id="wFile" hidden>'}
     <label class="recbtn alt" for="wFile2">${cam?'Elegir un vídeo ya grabado':'O elegir una grabación ya hecha'}</label><input type="file" id="wFile2" accept="${cam?'video/*':'audio/*,video/*'}" hidden>
     <p class="hint">${cam?'':'Pulsa <b>Grabar</b>: la primera vez el móvil te pedirá permiso para usar el micrófono. Toca, y pulsa <b>Detener</b> al terminar.'}</p>
@@ -4958,7 +4958,7 @@ function mkClean(raw){
 /* conversión: primero en segundo plano (Web Worker con WebGL); si no es posible, en la página como siempre */
 let BP_WORKER_OFF=false,BP_ULTIMO_MOTOR=null;
 function bpFuentes(){const bin=atob(BP_W),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
-  return {BPC,funciones:[bpInfer,bpArgMax,bpGlobalMax,bpInferredOnsets,bpNotes].map(f=>f.toString()),J:BP_J,W:u.buffer,tfUrl:BP_TF_URL,tfCdn:BP_TF_CDN}}
+  return {BPC,funciones:[bpInfer,bpArgMax,bpGlobalMax,bpInferredOnsets,bpNotes].map(f=>f.toString()),J:BP_J,W:u.buffer,tfUrl:BP_TF_URL}}
 /* autoprueba del Worker cuando la app está tranquila (4 s después de abrirla, con la pestaña visible) */
 /* en el iPhone no se prueba al abrir: cargar TensorFlow y el modelo en segundo plano ocupa mucha memoria y coincidía con las exportaciones */
 if(!IS_IOS)setTimeout(function probarWorker(){if(document.hidden){setTimeout(probarWorker,4000);return}if(typeof MK!=='undefined'&&MK.Transcripcion)MK.Transcripcion.autoprueba(bpFuentes()).then(ok=>{if(!ok)BP_WORKER_OFF=true})},4000);
@@ -5096,7 +5096,7 @@ let PIECE_HRUN=null;
 let SHEET_PID=null,SHEET_OLD=null;
 function recPiece(mode){
   SHEET_PID=null;SHEET_OLD=null;const cam=mode==='cam';let scoreFiles=[];
-  sheet(`<h3>${cam?'Grabar con manos + sonido':'Grabar una pieza'}</h3>
+  sheet(`<h3>${cam?'Grabar con vídeo + sonido':'Grabar una pieza'}</h3>
   ${ACTIVE?`<p class="saved ok">✓ Piano: ${esc(ACTIVE.nombre)} (calibrado)</p>`:`<div class="verdict warn">Todavía no has calibrado tu piano. La app entenderá mejor tus piezas si antes haces "Conoce tu piano" (unos 6 minutos, una sola vez).</div><button class="ghost" type="button" id="goWiz" style="text-align:center">Calibrar mi piano primero</button>`}
   <label class="label" for="pTitle">Título de la pieza</label><input class="inp" id="pTitle" placeholder="Ej.: Idea en La menor">
   <p>${cam?'Móvil <b>fijo encima del teclado</b>, en horizontal, a 60–80 cm, que se vean todas las teclas que usas. Buena luz y sin sombra sobre las teclas.':'Móvil en <b>trípode o silla a 1 metro</b>, a la altura del teclado, en una sala silenciosa. No lo apoyes encima del piano.'}</p>
@@ -6953,7 +6953,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.10.11';
+const MK_VERSION='2026.12.11.1';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
