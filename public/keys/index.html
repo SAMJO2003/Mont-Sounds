@@ -1555,7 +1555,10 @@ globalThis.MK_CATALOGO_FABRICA=[{"formato":1,"coleccion":"clasica","colecciones"
   const G = typeof window !== 'undefined' ? window : globalThis, MK = G.MK = G.MK || {};
   const juegos = new Map();          // ruta de la skin → { estado: 'cargando'|'lista'|'error', img, promesa }
   const avisos = new Set();
-  let base = '';                     // prefijo opcional de las rutas (por defecto, relativas a la app)
+  /* carpeta de la app, igual que el sonido (sampler.js): en montsounds.com la dirección es «/keys» SIN barra final,
+     y una ruta relativa «teclados/…» apuntaría a «/teclados/…» (no existe). Por eso se parte siempre de la carpeta real. */
+  const carpetaApp = () => { try { const p = G.location.pathname; return p.endsWith('.html') ? p.replace(/[^/]*$/, '') : p.replace(/\/?$/, '/'); } catch (e) { return ''; } };
+  let base = carpetaApp();           // prefijo de las rutas (se puede cambiar con fijarBase, p. ej. en pruebas)
 
   function archivos(S) { return { blancas: S.blanca.archivos.map(a => S.ruta + a), negra: S.ruta + S.negra.archivo, marco: S.marco ? S.ruta + S.marco.archivo : null }; }
   function imagen(url) {
@@ -1581,7 +1584,7 @@ globalThis.MK_CATALOGO_FABRICA=[{"formato":1,"coleccion":"clasica","colecciones"
   /* para liberar memoria: olvida las skins que no se usan */
   function liberar(mantener) { for (const k of [...juegos.keys()]) if (!(mantener || []).includes(k)) juegos.delete(k); }
 
-  MK.Texturas = { cargar, imagenes, estado, alCargar, liberar, archivos, fijarBase: b => { base = b || ''; } };
+  MK.Texturas = { cargar, imagenes, estado, alCargar, liberar, archivos, url: r => base + r, fijarBase: b => { base = b == null ? carpetaApp() : b; } };
 })();
 
 /* ==== catalogo/migracion.js ==== */
@@ -8557,7 +8560,7 @@ function precargarTeclado(){const S=skinDe(st.teclado);if(!S||typeof MK==='undef
 {const _exTq=exportarMp4;exportarMp4=async function(fmt,o){await precargarTeclado();return _exTq(fmt,o)};if(window.__mk)window.__mk.exportarMp4=exportarMp4}
 (function(){const pv=$('#p-visual'),vista=$('#vistaSel');if(!pv||typeof MK==='undefined'||!MK.Catalogo)return;
   const fichas=MK.Catalogo.lista('teclado'),d=document.createElement('div');
-  const mini=f=>f.config.skin?f.config.skin.ruta+f.config.skin.miniatura:'teclados/estandar.webp';
+  const mini=f=>MK.Texturas.url(f.config.skin?f.config.skin.ruta+f.config.skin.miniatura:'teclados/estandar.webp');
   d.innerHTML=`<p class="label">Teclados</p><div class="teclados" id="tecSel">${fichas.map(f=>{const ref=f.config.skin?f.id+'@'+f.version.split('.')[0]:'';const col=MK.Catalogo.colecciones().find(c=>c.id===f.coleccion);
     return `<button class="tec-op" type="button" data-ref="${ref}"><img src="${mini(f)}" alt="" loading="lazy" decoding="async"><span>${f.config.skin?f.nombre.es:'Estándar'}<small>${f.config.skin?(col?col.nombre.es:'')+' · gratis':'Ligero · el más rápido'}</small></span></button>`}).join('')}</div>
    <p class="hint" id="tecInfo" style="margin:2px 0 6px"></p>
