@@ -1,0 +1,400 @@
+{
+ "_formato": "mont-keys-instrumento-2",
+ "id": "piano-m-ligero",
+ "instrumento": "piano-m",
+ "variante": "ligero",
+ "version": "0.1.0",
+ "nombre": "Piano M — Ligero",
+ "familia": "Pianos",
+ "color": "#e9d6b0",
+ "rango": [
+  45,
+  108
+ ],
+ "acceso": "gratis",
+ "soloDesarrollo": false,
+ "experimental": true,
+ "licencia": {
+  "estado": "propia",
+  "nota": "Grabado por el autor de Mont Keys; derechos propios confirmados el 14 dic 2026."
+ },
+ "formato": "m4a-aac",
+ "frecuencia": 48000,
+ "canales": 1,
+ "base": "instrumentos/piano-m/ligero/",
+ "envolvente": {
+  "ataque": 0.002,
+  "hold": 0,
+  "decay": 0,
+  "sustain": 1,
+  "release": 0.35
+ },
+ "velocidad": {
+  "curva": 1.6,
+  "minimo": 0.05,
+  "brillo": 0.5
+ },
+ "vibrato": null,
+ "respaldo": "harp",
+ "polifonia": 32,
+ "articulaciones": {
+  "sustain": {
+   "fuente": "samples",
+   "zonas": [
+    {
+     "raiz": 48,
+     "lo": 45,
+     "hi": 49,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "pianom_lig_48.m4a"
+     ],
+     "afinacion": 0.0,
+     "cents_grabacion": 3.3,
+     "ganancia": 1,
+     "loop": null
+    },
+    {
+     "raiz": 51,
+     "lo": 50,
+     "hi": 53,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "pianom_lig_51.m4a"
+     ],
+     "afinacion": 0.0,
+     "cents_grabacion": 3.2,
+     "ganancia": 1,
+     "loop": null
+    },
+    {
+     "raiz": 56,
+     "lo": 54,
+     "hi": 57,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "pianom_lig_56.m4a"
+     ],
+     "afinacion": 0.0,
+     "cents_grabacion": -1.8,
+     "ganancia": 1,
+     "loop": null
+    },
+    {
+     "raiz": 60,
+     "lo": 58,
+     "hi": 61,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "pianom_lig_60.m4a"
+     ],
+     "afinacion": 0.0,
+     "cents_grabacion": -2.2,
+     "ganancia": 1,
+     "loop": null
+    },
+    {
+     "raiz": 63,
+     "lo": 62,
+     "hi": 65,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "pianom_lig_63.m4a"
+     ],
+     "afinacion": 0.0,
+     "cents_grabacion": -2.9,
+     "ganancia": 1,
+     "loop": null
+    },
+    {
+     "raiz": 68,
+     "lo": 66,
+     "hi": 69,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "pianom_lig_68.m4a"
+     ],
+     "afinacion": 0.0,
+     "cents_grabacion": -3.0,
+     "ganancia": 1,
+     "loop": null
+    },
+    {
+     "raiz": 72,
+     "lo": 70,
+     "hi": 73,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "pianom_lig_72.m4a"
+     ],
+     "afinacion": 0.0,
+     "cents_grabacion": -3.4,
+     "ganancia": 1,
+     "loop": null
+    },
+    {
+     "raiz": 75,
+     "lo": 74,
+     "hi": 77,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "pianom_lig_75.m4a"
+     ],
+     "afinacion": 0.0,
+     "cents_grabacion": 2.6,
+     "ganancia": 1,
+     "loop": null
+    },
+    {
+     "raiz": 80,
+     "lo": 78,
+     "hi": 81,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "pianom_lig_80.m4a"
+     ],
+     "afinacion": 0.0,
+     "cents_grabacion": 7.4,
+     "ganancia": 1,
+     "loop": null
+    },
+    {
+     "raiz": 84,
+     "lo": 82,
+     "hi": 85,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "pianom_lig_84.m4a"
+     ],
+     "afinacion": 0.0,
+     "cents_grabacion": 8.8,
+     "ganancia": 1,
+     "loop": null
+    },
+    {
+     "raiz": 87,
+     "lo": 86,
+     "hi": 89,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "pianom_lig_87.m4a"
+     ],
+     "afinacion": 0.0,
+     "cents_grabacion": 10.6,
+     "ganancia": 1,
+     "loop": null
+    },
+    {
+     "raiz": 92,
+     "lo": 90,
+     "hi": 93,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "pianom_lig_92.m4a"
+     ],
+     "afinacion": 0.0,
+     "cents_grabacion": 12.5,
+     "ganancia": 1,
+     "loop": null
+    },
+    {
+     "raiz": 96,
+     "lo": 94,
+     "hi": 97,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "pianom_lig_96.m4a"
+     ],
+     "afinacion": 0.0,
+     "cents_grabacion": 20.6,
+     "ganancia": 1,
+     "loop": null
+    },
+    {
+     "raiz": 99,
+     "lo": 98,
+     "hi": 101,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "pianom_lig_99.m4a"
+     ],
+     "afinacion": 0.0,
+     "cents_grabacion": 29.1,
+     "ganancia": 1,
+     "loop": null
+    },
+    {
+     "raiz": 104,
+     "lo": 102,
+     "hi": 108,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "pianom_lig_104.m4a"
+     ],
+     "afinacion": 0.0,
+     "cents_grabacion": 49.3,
+     "ganancia": 1,
+     "loop": null
+    }
+   ]
+  },
+  "staccato": {
+   "fuente": "simulada",
+   "de": "sustain"
+  },
+  "legato": {
+   "fuente": "simulada",
+   "de": "sustain"
+  }
+ },
+ "estadisticas": {
+  "muestras": 15,
+  "bytes": 740933,
+  "segundos": 96.26,
+  "memoria_mb_48k": 17.62,
+  "memoria_mb_44k": 16.19
+ },
+ "origen": {
+  "archivos": [
+   {
+    "archivo": "A# Piano M_1 · nota 1.wav",
+    "sha1": "98ea890db721f9cf53b96b7f5005329cd2786a3d",
+    "raiz": 56,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "A# Piano M_1 · nota 2.wav",
+    "sha1": "38d1710978666430ca44bdbdc546894ce4fd653e",
+    "raiz": 68,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "A# Piano M_1 · nota 3.wav",
+    "sha1": "af7e51b712169207c348e4c4b5c37706922e1baa",
+    "raiz": 80,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "A# Piano M_1 · nota 4.wav",
+    "sha1": "4f7508f3eb0bfe19ca4719658e95f63613a9b34a",
+    "raiz": 92,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "A# Piano M_1 · nota 5.wav",
+    "sha1": "436d84a13bf0408921aee8ff0e9d6ab9f6d25cb1",
+    "raiz": 104,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "C Piano M_1 · nota 1.wav",
+    "sha1": "78b2210ecf8f1792b6ea3b0bb71344f1be2af415",
+    "raiz": 48,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "C Piano M_1 · nota 2.wav",
+    "sha1": "1631d6e14177a4342863ea80b31a8bdc220e6c83",
+    "raiz": 60,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "C Piano M_1 · nota 3.wav",
+    "sha1": "cbae64c6aa74e25640f474e277ef93a86254de9d",
+    "raiz": 72,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "C Piano M_1 · nota 4.wav",
+    "sha1": "d041ae610036612a32b363ec4bfa4a05db36668d",
+    "raiz": 84,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "C Piano M_1 · nota 5.wav",
+    "sha1": "c4210b60124bd224be6e2da8285c8f451ab7a373",
+    "raiz": 96,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "E# Piano M_1 · nota 1.wav",
+    "sha1": "c68064dcf079832de507921e0f2930efd1ce8c89",
+    "raiz": 51,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "E# Piano M_1 · nota 2.wav",
+    "sha1": "28560fa131d05e2382bf9bff831bae6372072387",
+    "raiz": 63,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "E# Piano M_1 · nota 3.wav",
+    "sha1": "1f1291ca392c0c3a5fe9fcfabf525ed7552baf0c",
+    "raiz": 75,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "E# Piano M_1 · nota 4.wav",
+    "sha1": "c91e6f40344991365d8a788efa6ee6c8b10dfa0e",
+    "raiz": 87,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "E# Piano M_1 · nota 5.wav",
+    "sha1": "f57187f1c5666d7865ddc697326480d744e2c746",
+    "raiz": 99,
+    "raiz_origen": "detectada"
+   }
+  ],
+  "convencion_octavas": "cientifica",
+  "misma_grabacion_transpuesta": false,
+  "metodo": "standard",
+  "algoritmo": null
+ }
+}
