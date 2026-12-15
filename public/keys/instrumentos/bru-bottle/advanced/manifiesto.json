@@ -1,0 +1,327 @@
+{
+ "_formato": "mont-keys-instrumento-2",
+ "id": "bru-bottle-advanced",
+ "instrumento": "bru-bottle",
+ "variante": "advanced",
+ "version": "1.0.0",
+ "nombre": "Bru Bottle — Advanced",
+ "familia": "Vientos",
+ "color": "#7fe0b0",
+ "rango": [
+  55,
+  93
+ ],
+ "acceso": "gratis",
+ "soloDesarrollo": false,
+ "experimental": true,
+ "licencia": {
+  "estado": "propia",
+  "nota": "Grabado por el autor de Mont Keys; derechos propios confirmados el 14 dic 2026."
+ },
+ "formato": "m4a-aac",
+ "frecuencia": 44100,
+ "canales": 1,
+ "base": "instrumentos/bru-bottle/advanced/",
+ "envolvente": {
+  "ataque": 0.012,
+  "hold": 0,
+  "decay": 0.25,
+  "sustain": 0.92,
+  "release": 0.22
+ },
+ "velocidad": {
+  "curva": 1.4,
+  "minimo": 0.1,
+  "brillo": 0.35
+ },
+ "vibrato": {
+  "hz": 5.2,
+  "cents": 9,
+  "retardo": 0.35,
+  "subida": 0.4
+ },
+ "respaldo": "flute",
+ "polifonia": 16,
+ "articulaciones": {
+  "sustain": {
+   "fuente": "samples",
+   "zonas": [
+    {
+     "raiz": 57,
+     "lo": 55,
+     "hi": 58,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "brubottle_adv_57.m4a"
+     ],
+     "afinacion": -5.9,
+     "ganancia": 1,
+     "loop": [
+      1.598367,
+      3.186576
+     ]
+    },
+    {
+     "raiz": 60,
+     "lo": 59,
+     "hi": 61,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "brubottle_adv_60.m4a"
+     ],
+     "afinacion": -5.9,
+     "ganancia": 1,
+     "loop": [
+      1.26415,
+      2.456848
+     ]
+    },
+    {
+     "raiz": 63,
+     "lo": 62,
+     "hi": 64,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "brubottle_adv_63.m4a"
+     ],
+     "afinacion": -5.9,
+     "ganancia": 1,
+     "loop": [
+      1.26161,
+      2.455147
+     ]
+    },
+    {
+     "raiz": 66,
+     "lo": 65,
+     "hi": 67,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "brubottle_adv_66.m4a"
+     ],
+     "afinacion": -5.9,
+     "ganancia": 1,
+     "loop": [
+      2.343628,
+      3.499002
+     ]
+    },
+    {
+     "raiz": 69,
+     "lo": 68,
+     "hi": 70,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "brubottle_adv_69.m4a"
+     ],
+     "afinacion": -5.9,
+     "ganancia": 1,
+     "loop": [
+      1.75,
+      2.954218
+     ]
+    },
+    {
+     "raiz": 72,
+     "lo": 71,
+     "hi": 73,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "brubottle_adv_72.m4a"
+     ],
+     "afinacion": -5.9,
+     "ganancia": 1,
+     "loop": [
+      0.888912,
+      2.084195
+     ]
+    },
+    {
+     "raiz": 75,
+     "lo": 74,
+     "hi": 76,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "brubottle_adv_75.m4a"
+     ],
+     "afinacion": -5.9,
+     "ganancia": 1,
+     "loop": [
+      1.601859,
+      2.805692
+     ]
+    },
+    {
+     "raiz": 78,
+     "lo": 77,
+     "hi": 79,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "brubottle_adv_78.m4a"
+     ],
+     "afinacion": -5.9,
+     "ganancia": 1,
+     "loop": [
+      1.665692,
+      2.867256
+     ]
+    },
+    {
+     "raiz": 81,
+     "lo": 80,
+     "hi": 82,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "brubottle_adv_81.m4a"
+     ],
+     "afinacion": -5.9,
+     "ganancia": 1,
+     "loop": [
+      1.834921,
+      3.037188
+     ]
+    },
+    {
+     "raiz": 84,
+     "lo": 83,
+     "hi": 85,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "brubottle_adv_84.m4a"
+     ],
+     "afinacion": -5.9,
+     "ganancia": 1,
+     "loop": [
+      2.264376,
+      3.461859
+     ]
+    },
+    {
+     "raiz": 87,
+     "lo": 86,
+     "hi": 88,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "brubottle_adv_87.m4a"
+     ],
+     "afinacion": -5.9,
+     "ganancia": 1,
+     "loop": [
+      1.948821,
+      3.14932
+     ]
+    },
+    {
+     "raiz": 90,
+     "lo": 89,
+     "hi": 91,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "brubottle_adv_90.m4a"
+     ],
+     "afinacion": -5.9,
+     "ganancia": 1,
+     "loop": [
+      1.760771,
+      2.959569
+     ]
+    },
+    {
+     "raiz": 93,
+     "lo": 92,
+     "hi": 93,
+     "vel": [
+      0,
+      127
+     ],
+     "archivos": [
+      "brubottle_adv_93.m4a"
+     ],
+     "afinacion": -5.9,
+     "ganancia": 1,
+     "loop": [
+      1.3222,
+      2.52127
+     ]
+    }
+   ]
+  },
+  "staccato": {
+   "fuente": "simulada",
+   "de": "sustain"
+  },
+  "legato": {
+   "fuente": "simulada",
+   "de": "sustain"
+  }
+ },
+ "estadisticas": {
+  "muestras": 13,
+  "bytes": 533399,
+  "segundos": 39.0,
+  "memoria_mb_48k": 7.14,
+  "memoria_mb_44k": 6.56
+ },
+ "origen": {
+  "archivos": [
+   {
+    "archivo": "Bru Bottle C3.wav",
+    "sha1": "d084f556a2059f0a63dcc13eda1da6526d3aa888",
+    "raiz": 60,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "Bru Bottle C4.wav",
+    "sha1": "0253cfa422aa1e6dad03b80723dd69cfdfeb3afe",
+    "raiz": 72,
+    "raiz_origen": "detectada"
+   },
+   {
+    "archivo": "Bru Bottle C5.wav",
+    "sha1": "761588207058045e4fe5976e6b0a9fc05df41562",
+    "raiz": 84,
+    "raiz_origen": "detectada"
+   }
+  ],
+  "convencion_octavas": "yamaha",
+  "misma_grabacion_transpuesta": true,
+  "metodo": "advanced",
+  "algoritmo": "psola"
+ }
+}
