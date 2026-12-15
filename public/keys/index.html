@@ -1924,7 +1924,9 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
         x.globalAlpha = .6 * Math.sin(Math.PI * u) + .2; x.drawImage(j % 3 ? B : Bo, px - r * 1.6, py - r, r * 3.2, r * 2); }
     }
     x.globalCompositeOperation = 'destination-in'; x.globalAlpha = 1; x.drawImage(M, 0, 0);            // solo donde hay lava
-    g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = Math.min(1, kk * .85); g.drawImage(T, fr.dx, fr.dy, fr.dw, fr.dh);
+    g.save(); g.globalCompositeOperation = 'lighter'; g.globalAlpha = Math.min(1, kk * .85);
+    { const ex = fr.dw / mw, ey = fr.dh / mh, x0 = Math.max(0, -fr.dx / ex), y0 = Math.max(0, -fr.dy / ey), x1 = Math.min(mw, (W - fr.dx) / ex), y1 = Math.min(mh, (H - fr.dy) / ey);   // solo la parte visible
+      if (x1 > x0 && y1 > y0) g.drawImage(T, x0, y0, x1 - x0, y1 - y0, fr.dx + x0 * ex, fr.dy + y0 * ey, (x1 - x0) * ex, (y1 - y0) * ey); }
     const P = mapaFondo(fr, W, H), esc = fr.dw / fr.iw;
     if (F.lago) { const [, ly0] = P(.5, F.lago.y0), [, ly1] = P(.5, F.lago.y1), gr = g.createLinearGradient(0, ly0, 0, ly1), a = kk * (.1 + .06 * Math.sin(ta * vel * .35) + .08 * en);   // reflejo cálido del lago
       gr.addColorStop(0, hexA(F.tono || TONO_IGNIS, a)); gr.addColorStop(1, hexA(F.tono || TONO_IGNIS, 0)); g.globalAlpha = 1; g.fillStyle = gr; g.fillRect(fr.dx, ly0, fr.dw, ly1 - ly0); }
@@ -1954,16 +1956,23 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
     const S = spritesHumo(); if (!S) return;
     A = A || {}; const vel = (A.vel || 1) * lentoDe(E), q = calidadDe(E), U = Math.max(W, H), fr = encuadreFondo(E, W, H), Cr = fr && fr.F.crater;
     const n = Math.round(16 * (A.cantidad || 1) * q), CAPA = [[.55, .55, .6], [.85, .8, 1], [1.25, 1, 1.4]];
-    g.save();
+    // el humo es blando: se dibuja en una capa a ¼ de resolución y se amplía una sola vez (solo la zona con humo).
+    // Así se rellenan muchos menos píxeles (lo que más frena en iPhone) y se ve igual.
+    const f = .25, cw = Math.max(1, Math.ceil(W * f)), ch = Math.max(1, Math.ceil(H * f)), D = capaTmp('humo', cw, ch), xo = D.getContext('2d'), xr = xo;
+    xo.globalCompositeOperation = 'source-over'; xo.globalAlpha = 1; xo.clearRect(0, 0, cw, ch);
+    let hay = false, y0min = ch;
     for (let i = 0; i < n; i++) {
       const z = i % 3, C = CAPA[z], vida = (26 + 18 * hash(i * 3.3)) / (vel * C[2]), p = frac(ta / vida + hash(i * 7.9));
       const crater = Cr && i % 5 === 4, P0 = crater ? mapaFondo(fr, W, H)(Cr.x, Cr.y) : [hash(i * 1.3) * W, H * 1.08];
-      const x0 = P0[0] + (crater ? 0 : 0) + Math.sin(ta * .05 * vel + i) * U * .03 + (hash(i * 5.5) - .5) * U * .12 * p, y0 = P0[1] - p * (crater ? H * .3 : H * .75);
-      const r = U * (crater ? .06 : .14) * C[0] * (.5 + 1.1 * p), a = k * Math.sin(Math.PI * Math.min(1, p * 1.15)) * C[1] * .55; if (a < .01) continue;
-      const sp = S[i % 3]; g.globalCompositeOperation = 'source-over'; g.globalAlpha = Math.min(1, a); g.drawImage(sp.oscuro, x0 - r, y0 - r, r * 2, r * 2);
-      g.globalCompositeOperation = 'lighter'; g.globalAlpha = Math.min(1, a * .45 * (1 - p)); g.drawImage(sp.rojo, x0 - r, y0 - r * .6, r * 2, r * 2);   // luz roja desde abajo
+      const x0 = (P0[0] + Math.sin(ta * .05 * vel + i) * U * .03 + (hash(i * 5.5) - .5) * U * .12 * p) * f, y0 = (P0[1] - p * (crater ? H * .3 : H * .75)) * f;
+      const r = U * (crater ? .06 : .14) * C[0] * (.5 + 1.1 * p) * f, a = k * Math.sin(Math.PI * Math.min(1, p * 1.15)) * C[1] * .55; if (a < .01) continue;
+      const sp = S[i % 3]; hay = true; y0min = Math.min(y0min, y0 - r);
+      xo.globalCompositeOperation = 'source-over'; xo.globalAlpha = Math.min(1, a); xo.drawImage(sp.oscuro, x0 - r, y0 - r, r * 2, r * 2);
+      xr.globalCompositeOperation = 'lighter'; xr.globalAlpha = Math.min(1, a * .45 * (1 - p)); xr.drawImage(sp.rojo, x0 - r, y0 - r * .6, r * 2, r * 2);   // luz roja desde abajo
     }
-    g.restore();
+    if (!hay) return;
+    const sy = Math.max(0, Math.floor(y0min)); if (sy >= ch) return;
+    g.save(); g.imageSmoothingEnabled = true; g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.drawImage(D, 0, sy, cw, ch - sy, 0, sy / f, W, H - sy / f); g.restore();
   }
 
   /* Rising Embers: brasas de varios tamaños que suben con un vaivén orgánico, se enfrían (amarillo → naranja → rojo)
@@ -1994,8 +2003,10 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
     for (const [v0, v1] of Z) {
       const y0 = Math.max(0, P(.5, v0)[1]), y1 = Math.min(H, P(.5, v1)[1]); if (y1 - y0 < 4) continue;
       const hs = Math.max(3, (y1 - y0) / 28);
+      // una sola copia de la franja (copiar el lienzo sobre sí mismo tira por tira es muy lento en Safari / iPhone)
+      const bh = Math.ceil((y1 - y0) * sy), T = capaTmp('calor', cv.width, bh), tx = T.getContext('2d'); tx.clearRect(0, 0, cv.width, bh); tx.drawImage(cv, 0, Math.floor(y0 * sy), cv.width, bh, 0, 0, cv.width, bh);
       for (let y = y0; y < y1; y += hs) { const env = Math.sin(Math.PI * (y - y0) / (y1 - y0)), off = amp * env * Math.sin(ta * vel * 2.3 + y * .045) * (.6 + .4 * Math.sin(ta * vel * .7 + y * .011));
-        if (Math.abs(off) < .2) continue; g.drawImage(cv, 0, y * sy, cv.width, hs * sy, off, y, W, hs); }
+        if (Math.abs(off) < .2) continue; g.drawImage(T, 0, (y - y0) * sy + (y0 * sy - Math.floor(y0 * sy)), cv.width, hs * sy, off * sx, y * sy, cv.width, hs * sy); }
     }
     g.restore();
   }
@@ -5561,12 +5572,21 @@ function escenaApp(extra){
     impacto:{tipos:['chispas','onda','haz'].filter(x=>st.fx.has(x)),intensidad:1},teclado:{visible:true,iluminar:true},textos:{},orientacion:st.orient||'vertical',
     look:LOOK,LO,HI,duracion:DUR,notasLista:notes,pistas},extra||{});
 }
-function sizeStage(){const r=stage.getBoundingClientRect(),d=devicePixelRatio||1;stage.width=Math.max(1,r.width*d|0);stage.height=Math.max(1,r.height*d|0)}
+/* Vista previa adaptable (solo pantalla; la exportación no cambia): si el móvil no llega a ~40 fps mientras suena,
+   baja primero la resolución del lienzo y después la calidad de los efectos. Si luego va sobrado, vuelve a subir. */
+const PREV={niv:0,ema:16.7,ult:0,lento:0,rapido:0,NIV:[{d:2,cal:null},{d:1.5,cal:null},{d:1.5,cal:'media'},{d:1.25,cal:'baja'},{d:1,cal:'baja'}]};
+function prevDpr(){return Math.min(devicePixelRatio||1,PREV.NIV[PREV.niv].d)}
+function prevMedir(now){const dt=now-PREV.ult;PREV.ult=now;if(!st.playing||$('#v-studio').hidden||dt<=0||dt>250){PREV.lento=PREV.rapido=0;return}
+  PREV.ema=PREV.ema*.9+dt*.1;
+  if(PREV.ema>25){PREV.lento+=dt;PREV.rapido=0}else if(PREV.ema<19){PREV.rapido+=dt;PREV.lento=0}else{PREV.lento=PREV.rapido=0}
+  if(PREV.lento>1200&&PREV.niv<PREV.NIV.length-1){if(now-(PREV.subio||-1e9)<5000)PREV.suelo=PREV.niv+1;PREV.niv++;PREV.lento=0;PREV.ema=16.7;sizeStage()}   // si acaba de subir y vuelve a ir lento, no vuelve a intentarlo
+  else if(PREV.rapido>6000&&PREV.niv>(PREV.suelo||0)){PREV.niv--;PREV.rapido=0;PREV.subio=now;sizeStage()}}
+function sizeStage(){const r=stage.getBoundingClientRect(),d=prevDpr();stage.width=Math.max(1,r.width*d|0);stage.height=Math.max(1,r.height*d|0)}
 new ResizeObserver(sizeStage).observe(stage);
 
 let t0=0, wall0=0;
 function frame(now){
-  const time=now/1000;
+  const time=now/1000;prevMedir(now);
   if(st.playing){st.t=(ac&&RELOJ0!=null)?t0+Math.max(-.2,ac.currentTime-RELOJ0-latSalida()-AV_MS/1000):t0+(performance.now()-wall0)/1000;if(st.t>=DUR){stopAll();st.t=0;}}
   const t=st.t;
   // spawn effects for notes crossing the hit line
@@ -5579,7 +5599,7 @@ function frame(now){
   for(const r of ripples)r.age+=dt;
   sparks=sparks.filter(s=>s.age<s.life);ripples=ripples.filter(r=>r.age<.7);
   lastT=t;
-  if(!$('#v-studio').hidden){if(st.vbg&&typeof MK!=='undefined'&&MK.Visual)MK.Visual.sincronizarVideo(st.vbg,t,st.playing);geo=(typeof MK!=='undefined'&&MK.Visual&&st.tab!=='edit'&&!st.motorLegado)?MK.Visual.render(sg,stage.width,stage.height,escenaApp(),t,{ta:st.playing?t:time,dpr:devicePixelRatio||1,rejilla:(st.gridLines&&GRID)?GRID:null,foco:st.focus||null,ocultas:st.hide||{}}):render(sg,stage.width,stage.height,{t,cfg:cfgNow(),time,fxLive:true,edit:st.tab==='edit',sel,gridLines:true,selSet:typeof selSet!=='undefined'?selSet:null,rect:typeof rect!=='undefined'?rect:null,focus:st.focus||null,lane:(typeof drag2!=='undefined'&&drag2&&drag2.moved&&drag2.mode==='move')?drag2.n.p:(typeof addHover!=='undefined'?addHover:null)});}
+  if(!$('#v-studio').hidden){if(st.vbg&&typeof MK!=='undefined'&&MK.Visual)MK.Visual.sincronizarVideo(st.vbg,t,st.playing);geo=(typeof MK!=='undefined'&&MK.Visual&&st.tab!=='edit'&&!st.motorLegado)?MK.Visual.render(sg,stage.width,stage.height,escenaApp(PREV.NIV[PREV.niv].cal&&st.calidadEfectos!=='baja'?{calidad:PREV.NIV[PREV.niv].cal}:undefined),t,{ta:st.playing?t:time,dpr:prevDpr(),rejilla:(st.gridLines&&GRID)?GRID:null,foco:st.focus||null,ocultas:st.hide||{}}):render(sg,stage.width,stage.height,{t,cfg:cfgNow(),time,fxLive:true,edit:st.tab==='edit',sel,gridLines:true,selSet:typeof selSet!=='undefined'?selSet:null,rect:typeof rect!=='undefined'?rect:null,focus:st.focus||null,lane:(typeof drag2!=='undefined'&&drag2&&drag2.moved&&drag2.mode==='move')?drag2.n.p:(typeof addHover!=='undefined'?addHover:null)});}
   $('#scrub').value=Math.round(t/DUR*1000);
   $('#time').textContent=`${fmt(t)} / ${fmt(DUR)}`;
   requestAnimationFrame(frame);
@@ -8516,7 +8536,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.14.3';
+const MK_VERSION='2026.12.14.4';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
