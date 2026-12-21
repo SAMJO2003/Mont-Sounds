@@ -4092,6 +4092,22 @@ self.onmessage=async e=>{
   const FREQS = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
   function asc(sr, canales) { const fi = Math.max(0, FREQS.indexOf(sr)); return new Uint8Array([(2 << 3) | (fi >> 1), ((fi & 1) << 7) | (canales << 3)]); }
 
+  /* Safari (WebKit) entrega en decoderConfig.description el descriptor ES completo (03 … 04 … 05 …) y Chrome, solo el
+     AudioSpecificConfig. En el MP4 debe ir solo el AudioSpecificConfig: si se anida el descriptor entero, iPhone y Mac
+     ignoran la pista y el vídeo se oye mudo. Un AudioSpecificConfig de AAC nunca empieza por 3, 4 ni 5. */
+  function ascPuro(d) {
+    if (!d || d.length < 2) return null;
+    let i = d[0] === 0 && d[1] === 0 && d[2] === 0 && d[3] === 0 && d[4] === 3 ? 4 : 0;   // versión y opciones de la caja «esds»
+    while (i < d.length && d[i] >= 3 && d[i] <= 5) {
+      const t = d[i++]; let n = 0, c; do { if (i >= d.length) return null; c = d[i++]; n = (n << 7) | (c & 127); } while (c & 128);
+      if (t === 5) { d = d.slice(i, i + n); return d.length === n && ascValido(d) ? d : null; }
+      if (t === 3) { const f = d[i + 2]; i += 3; if (f & 128) i += 2; if (f & 64) i += 1 + d[i]; if (f & 32) i += 2; } else i += 13;
+    }
+    return i === 0 && ascValido(d) ? d : null;
+  }
+  /* AAC-LC (tipo 2), que es lo único que exporta Mont Keys */
+  function ascValido(d) { return !!d && d.length >= 2 && d[0] >> 3 === 2; }
+
   /* ---------- MP4 ---------- */
   const MATRIZ = unir([u32(0x00010000), u32(0), u32(0), u32(0), u32(0x00010000), u32(0), u32(0), u32(0), u32(0x40000000)]);
   class Mp4 {
@@ -4143,7 +4159,7 @@ self.onmessage=async e=>{
       if (this.a.length) {
         const M = this.a.length, prim = Math.max(0, Math.round(-(this.a[0].pts || 0) * o.sr / 1e6)) + (o.primingExtra || 0);
         const durA = this.a.reduce((s, c) => s + c.dur, 0), durAms = Math.round(Math.max(0, durA - prim) * 1000 / o.sr);
-        const ascB = o.asc || asc(o.sr, o.canales), lenDSI = ascB.length;
+        const ascB = ascPuro(o.asc) || asc(o.sr, o.canales), lenDSI = ascB.length;
         const esds = cajaF('esds', 0, 0, u8(3), u8(23 + lenDSI), u16(1), u8(0), u8(4), u8(15 + lenDSI), u8(0x40), u8(0x15), ceros(3), u32(o.bitrateA || 192000), u32(o.bitrateA || 192000), u8(5), u8(lenDSI), ascB, u8(6), u8(1), u8(2));
         const mp4a = caja('mp4a', ceros(6), u16(1), ceros(8), u16(o.canales), u16(16), u16(0), u16(0), u32(o.sr << 16 >>> 0), esds);
         const stblA = caja('stbl', cajaF('stsd', 0, 0, u32(1), mp4a), stts(this.a.map(c => c.dur)), cajaF('stsc', 0, 0, u32(1), u32(1), u32(M), u32(1)),
@@ -4295,7 +4311,7 @@ self.onmessage=async e=>{
     return unir([...partes, ...central, fin]);
   }
 
-  MK.Exportar = { wav, midi, planMidi, asc, Mp4, cajas, GM, unir, leerMp4, codecVideo, moovDeArchivo, LectorVideo, zip, crc32 };
+  MK.Exportar = { wav, midi, planMidi, asc, Mp4, cajas, GM, unir, leerMp4, ascPuro, ascValido, codecVideo, moovDeArchivo, LectorVideo, zip, crc32 };
 })();
 
 /* ==== nucleo/evaluacion.js ==== */
@@ -8920,13 +8936,13 @@ async function mezclaOffline(sr,o){
 }
 
 /* MIDI multipista: el piano separado por manos, una pista por instrumento */
-function exportarMidi(){
+function exportarMidi(){/* «mano:» no puede coincidir con un instrumento (Piano M es piano_m_…) */
  const pistas=[],pk=st.piano==='orig'?'cola':st.piano,por={};
- for(const n of notes){const k=n.inst||'piano';if(st.im&&st.im[k])continue;const id=k==='piano'?'piano_'+(n.h==='L'?'L':'R'):k;(por[id]=por[id]||[]).push({s:n.s,e:n.e,p:n.p,v:n.v})}
+ for(const n of notes){const k=n.inst||'piano';if(st.im&&st.im[k])continue;const id=k==='piano'?'mano:'+(n.h==='L'?'L':'R'):k;(por[id]=por[id]||[]).push({s:n.s,e:n.e,p:n.p,v:n.v})}
  const np=nombrePista('piano');
- if(por.piano_R)pistas.push({nombre:np+' · mano derecha',instrumento:pk,notas:por.piano_R});
- if(por.piano_L)pistas.push({nombre:np+' · mano izquierda',instrumento:pk,notas:por.piano_L});
- for(const k of Object.keys(por).filter(k=>!k.startsWith('piano_')).sort((a,b)=>ordenPista(a)-ordenPista(b)))pistas.push({nombre:nombrePista(k),instrumento:instDe(k),notas:por[k]});
+ if(por['mano:R'])pistas.push({nombre:np+' · mano derecha',instrumento:pk,notas:por['mano:R']});
+ if(por['mano:L'])pistas.push({nombre:np+' · mano izquierda',instrumento:pk,notas:por['mano:L']});
+ for(const k of Object.keys(por).filter(k=>!k.startsWith('mano:')).sort((a,b)=>ordenPista(a)-ordenPista(b)))pistas.push({nombre:nombrePista(k),instrumento:instDe(k),notas:por[k]});
  return new Blob([MK.Exportar.midi(pistas,curBpm(),st.meter||4,mapaExport())],{type:'audio/midi'});
 }
 
@@ -9633,7 +9649,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.15.3';
+const MK_VERSION='2026.12.21.1';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
@@ -10974,7 +10990,9 @@ function comprobarMezcla(m){
 /* nivel real del sonido dentro de un MP4: se decodifica su pista AAC (por tramos, sin cargar el vídeo entero) */
 async function nivelAudioMp4(blob,maxSeg){maxSeg=maxSeg||900;
  const A=MK.Exportar.leerMp4(await MK.Exportar.moovDeArchivo(blob)).audio;if(!A||!A.pos||!A.pos.length)return {pista:false,rmsDb:-120,pico:0,seg:0};
- if(typeof AudioDecoder==='undefined'||!A.asc)return {pista:true,rmsDb:null,pico:null,seg:null};
+ /* la ficha del AAC debe ser válida: el decodificador de Safari acepta fichas que los reproductores ignoran (vídeo mudo) */
+ if(!MK.Exportar.ascValido(A.asc))return {pista:false,rmsDb:-120,pico:0,seg:0};
+ if(typeof AudioDecoder==='undefined')return {pista:true,rmsDb:null,pico:null,seg:null};
  const lim=Math.min(A.pos.length,Math.ceil(maxSeg*A.sr/1024)+2);let s=0,n=0,pk=0,err=null;
  const ad=new AudioDecoder({output:a=>{const f=a.numberOfFrames,x=new Float32Array(f);try{a.copyTo(x,{planeIndex:0,format:'f32-planar'})}catch(e){const c=a.numberOfChannels,y=new Float32Array(f*c);a.copyTo(y,{planeIndex:0,format:'f32'});for(let j=0;j<f;j++)x[j]=y[j*c]}
    for(let j=0;j<f;j++){const v=x[j];s+=v*v;const q=v<0?-v:v;if(q>pk)pk=q}n+=f;a.close()},error:e=>{err=e}});
