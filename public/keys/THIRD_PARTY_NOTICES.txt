@@ -63,7 +63,7 @@ REFERENCIAS CIENTÍFICAS (métodos implementados con código propio)
 
 Formatos estándar escritos con código propio: MusicXML 4.0 (W3C Music Notation Community Group), MIDI (Standard MIDI File), PDF, WAV, ZIP y MP4. El vídeo H.264 y el audio AAC los codifica el propio navegador o sistema operativo del dispositivo.
 
-El resto del código (núcleo, reconocimiento de melodías, partituras, PDF, MusicXML, MIDI, WAV, MP4, ZIP, sonidos sintetizados, iconos e interfaz) está escrito para Mont Keys. Los sonidos de cristal y la grabación de ejemplo son de Mont Sounds.
+El resto del código (núcleo, reconocimiento de melodías, partituras, PDF, MusicXML, MIDI, WAV, MP4, ZIP, sonidos sintetizados, iconos e interfaz) está escrito para Mont Keys. Los sonidos de cristal y la pieza de ejemplo «Winter» son de Mont Sounds.
 
 Los nombres de otros productos y empresas se citan solo para describir de dónde viene un componente o con qué programas se ha comprobado un archivo. Mont Keys no está asociado, patrocinado ni respaldado por ellos. Las marcas pertenecen a sus propietarios.
 
