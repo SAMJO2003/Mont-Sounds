@@ -1063,6 +1063,7 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
    Vistas (T10, las mismas notas rectangulares y colores por pista, para cualquier instrumento):
      'piano'   Piano View: teclado y notas que caen (orientación a elegir)            ← por defecto
      'melodia' Melody View: sin teclado; un carril por semitono solo en el registro usado, con el nombre de la nota
+     'partitura' Score View: la partitura arriba (MK.PartituraVideo) y, si se quiere, el teclado con las notas debajo
      'flujo'   Horizontal Flow: como Melody View, pero las notas avanzan de derecha a izquierda
    Expresión (opcional, notas.expresion): vibrato (línea ondulada), entrada desde abajo/arriba (trazo inclinado),
    staccato (punto) y ligado (unión con la nota siguiente), solo en notas que la tienen (n.x). */
@@ -1234,7 +1235,7 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
     impacto: { tipos: [], intensidad: 1 }, teclado: { visible: true, iluminar: true },
     textos: {}, orientacion: 'vertical', look: 3.4, LO: 48, HI: 84, vista: 'piano'
   };
-  const VISTAS = ['piano', 'melodia', 'flujo'];
+  const VISTAS = ['piano', 'melodia', 'flujo', 'partitura'];
   /* carriles iguales por semitono en el registro usado (Melody View / Horizontal Flow) */
   function registro(prep) { if (prep.reg) return prep.reg; let lo = 127, hi = 0; for (const p of prep.alturas) { if (p < lo) lo = p; if (p > hi) hi = p; } if (lo > hi) { lo = 60; hi = 72; } lo -= 2; hi += 2; while (hi - lo < 12) { lo--; hi++; } return prep.reg = { lo, hi }; }
   function carriles(largo, LO, HI) { const n = HI - LO + 1, w = largo / n, map = {}; for (let p = LO; p <= HI; p++) map[p] = { x: (p - LO) * w, w, negra: NEGRAS.has(((p % 12) + 12) % 12) }; return { map, ww: w }; }
@@ -3267,8 +3268,37 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
     g.restore();
   }
 
+  function textosPantalla(g, W, H, T) {
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    const arriba = T.posicion !== 'abajo';
+    if (T.compacto && arriba) {   // Score View: título y autor en la franja de encima de la partitura
+      g.textAlign = 'center'; g.textBaseline = 'alphabetic'; const f1 = Math.min(W / 16, H * .05) | 0, f2 = Math.min(W / 30, H * .028) | 0;
+      if (T.titulo) { g.fillStyle = 'rgba(255,255,255,.92)'; g.font = `700 ${f1}px "Bricolage Grotesque", Inter, sans-serif`; g.fillText(T.titulo, W / 2, H * .08); }
+      if (T.autor) { g.fillStyle = 'rgba(255,255,255,.7)'; g.font = `500 ${f2}px Inter, sans-serif`; g.fillText(T.autor, W / 2, H * .08 + f2 * 1.4); }
+      T = { ...T, titulo: '', autor: '' }; }
+    if (T.titulo) { g.fillStyle = 'rgba(255,255,255,.92)'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.font = `700 ${W / 14 | 0}px "Bricolage Grotesque", Inter, sans-serif`; g.fillText(T.titulo, W / 2, arriba ? H * .12 : H * .9); }
+    if (T.autor) { g.fillStyle = 'rgba(255,255,255,.7)'; g.textAlign = 'center'; g.font = `500 ${W / 28 | 0}px Inter, sans-serif`; g.fillText(T.autor, W / 2, arriba ? H * .12 + W / 18 : H * .9 + W / 18); }
+    if (T.creditos) { g.fillStyle = 'rgba(255,255,255,.55)'; g.textAlign = 'left'; g.font = `500 ${W / 40 | 0}px Inter, sans-serif`; g.fillText(T.creditos, W * .03, H * .97); }
+    /* marca de agua discreta: arriba a la derecha, con margen seguro (5 % del lado corto), lejos del teclado y de los rótulos */
+    if (T.marca) { const lado = Math.min(W, H), fs = Math.max(9, lado / 46 | 0), mg = lado * .05; g.font = `600 ${fs}px Inter, sans-serif`; g.textAlign = 'right'; g.textBaseline = 'top';
+      g.fillStyle = 'rgba(0,0,0,.28)'; g.fillText(T.marca === true ? 'Hecho con Mont Keys' : T.marca, W - mg + 1, mg + 1); g.fillStyle = 'rgba(255,255,255,.62)'; g.fillText(T.marca === true ? 'Hecho con Mont Keys' : T.marca, W - mg, mg); g.textBaseline = 'alphabetic'; }
+  }
+
+  /* Score View: el mismo dibujo de Piano View en la mitad de abajo (o solo el fondo) y la partitura encima */
+  function renderPartitura(g, W, H, E, t, op) {
+    const PV = MK.PartituraVideo, A = op.area || E.area || { x: 0, y: 0, w: W, h: H }, P = E.partitura, conTeclado = P.teclado !== false, vertical = A.h > A.w * 1.15;
+    const mx = A.w * (vertical ? .03 : .025), y0 = A.y + A.h * .13, y1 = A.y + A.h * (conTeclado ? (vertical ? .56 : .62) : .95);
+    const base = { ...E, vista: 'piano', orientacion: 'vertical', partitura: null, textos: {}, look: (E.look || PREDET.look) * .6 };
+    const r = conTeclado ? render(g, W, H, base, t, { ...op, area: { x: A.x, y: y1, w: A.w, h: A.y + A.h - y1 } }) : render(g, W, H, base, t, { ...op, area: A, soloFondo: true });
+    const N = { ...PREDET.notas, ...(E.notas || {}) }, pistaDe = n => n.inst || 'piano', cp = k => (E.pistas && E.pistas[k] && E.pistas[k].color) || N.R;
+    const colorDe = n => n.color || (N.colorPor === 'pista' && (pistaDe(n) !== 'piano' || (E.pistas && E.pistas.piano && E.pistas.piano.color)) ? cp(pistaDe(n)) : (n.h === 'L' ? N.L : N.R));
+    PV.dibujar(g, { x: A.x + mx, y: y0, w: A.w - mx * 2, h: y1 - y0 - (conTeclado ? A.h * .012 : 0) }, P, t, { colorDe, acento: N.R, reducido: !!E.reducido, dpr: op.dpr || 1 });
+    textosPantalla(g, W, H, { ...(E.textos || {}), compacto: true });
+    return conTeclado ? { ...r, hit: r.hit + y1, vista: 'partitura' } : { ...r, vista: 'partitura' };
+  }
+
   function render(g, W, H, escena, t, op) {
-    op = op || {}; const E = escena, ta = op.ta == null ? t : op.ta, dpr = op.dpr || 1;
+    op = op || {}; if (escena.vista === 'partitura' && escena.partitura && MK.PartituraVideo) return renderPartitura(g, W, H, escena, t, op); const E = escena, ta = op.ta == null ? t : op.ta, dpr = op.dpr || 1;
     const N = { ...PREDET.notas, ...(E.notas || {}) }, I = { ...PREDET.impacto, ...(E.impacto || {}) }, K = { ...PREDET.teclado, ...(E.teclado || {}) };
     const F = E.fondo || PREDET.fondo, look = E.look || PREDET.look, LO = E.LO != null ? E.LO : PREDET.LO, HI = E.HI != null ? E.HI : PREDET.HI;
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.shadowBlur = 0;
@@ -3281,7 +3311,7 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
 
     // área musical y orientación
     const area = op.area || E.area || { x: 0, y: 0, w: W, h: H };
-    const vista = VISTAS.includes(E.vista) ? E.vista : 'piano', melo = vista !== 'piano';
+    const vista = E.vista === 'melodia' || E.vista === 'flujo' ? E.vista : 'piano', melo = vista !== 'piano';
     const horiz = vista === 'flujo' ? true : vista === 'melodia' ? false : (E.orientacion || 'vertical') === 'horizontal';
     const Lw = horiz ? area.h : area.w, Lh = horiz ? area.w : area.h;
     const M = horiz ? [0, -1, -1, 0, area.x + area.w, area.y + area.h] : [1, 0, 0, 1, area.x, area.y];
@@ -3291,6 +3321,7 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
     const RG = melo ? registro(prep) : null;
     const SK = !melo && K.visible && K.skin && skinListo(K.skin) ? K.skin : null, GS = SK ? geometriaSkin(SK, Lw, Lh, LO, HI) : null;
     const L = GS ? GS.L : melo ? carriles(Lw, RG.lo, RG.hi) : teclado(Lw, LO, HI), kh = GS ? GS.kh : melo ? Math.min(Lh * .09, 30 * dpr) : (K.visible ? Math.min(Lh * .2, L.ww * 4.6) : 0), hit = GS ? GS.hit : Lh - kh, pps = hit / look;
+    if (op.soloFondo) { g.setTransform(1, 0, 0, 1, 0, 0); return { L, hit, pps, kh, horizontal: horiz, M, skin: null }; }
     if (melo) for (let p = RG.lo; p <= RG.hi; p++) { const k = L.map[p]; g.fillStyle = k.negra ? 'rgba(255,255,255,.025)' : 'rgba(255,255,255,.05)'; g.fillRect(k.x + .5, 0, k.w - 1, hit); if (p % 12 === 0) { g.fillStyle = 'rgba(255,255,255,.12)'; g.fillRect(k.x, 0, Math.max(1, dpr), hit); } }
     const pistaDe = n => n.inst || 'piano';
     const colorPista = k => (E.pistas && E.pistas[k] && E.pistas[k].color) || (MK.INSTRUMENTOS && MK.INSTRUMENTOS[k] && MK.INSTRUMENTOS[k].color) || N.R;
@@ -3412,14 +3443,7 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
     else if (I.tipos.includes('pulso')) pulsoCuantico(g, prep, t, L, hit, 0, Lw, colorDe, ocultas, foco, pistaDe, { ...PREDET_PULSO, ...((I.ajustes && I.ajustes.pulso) || {}) }, !!E.reducido, E.dinamicaDe, null, dpr);
 
     // 6. textos (pantalla)
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    const T = E.textos || {}, arriba = T.posicion !== 'abajo';
-    if (T.titulo) { g.fillStyle = 'rgba(255,255,255,.92)'; g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.font = `700 ${W / 14 | 0}px "Bricolage Grotesque", Inter, sans-serif`; g.fillText(T.titulo, W / 2, arriba ? H * .12 : H * .9); }
-    if (T.autor) { g.fillStyle = 'rgba(255,255,255,.7)'; g.textAlign = 'center'; g.font = `500 ${W / 28 | 0}px Inter, sans-serif`; g.fillText(T.autor, W / 2, arriba ? H * .12 + W / 18 : H * .9 + W / 18); }
-    if (T.creditos) { g.fillStyle = 'rgba(255,255,255,.55)'; g.textAlign = 'left'; g.font = `500 ${W / 40 | 0}px Inter, sans-serif`; g.fillText(T.creditos, W * .03, H * .97); }
-    /* marca de agua discreta: arriba a la derecha, con margen seguro (5 % del lado corto), lejos del teclado y de los rótulos */
-    if (T.marca) { const lado = Math.min(W, H), fs = Math.max(9, lado / 46 | 0), mg = lado * .05; g.font = `600 ${fs}px Inter, sans-serif`; g.textAlign = 'right'; g.textBaseline = 'top';
-      g.fillStyle = 'rgba(0,0,0,.28)'; g.fillText(T.marca === true ? 'Hecho con Mont Keys' : T.marca, W - mg + 1, mg + 1); g.fillStyle = 'rgba(255,255,255,.62)'; g.fillText(T.marca === true ? 'Hecho con Mont Keys' : T.marca, W - mg, mg); g.textBaseline = 'alphabetic'; }
+    textosPantalla(g, W, H, E.textos || {});
 
     return { L, hit, pps, kh, horizontal: horiz, M, skin: SK ? SK.id : null };
   }
@@ -3791,7 +3815,7 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
       capas,
       opciones: { colorPor: a.colorPor || 'mano', nombres: !!a.names, orientacion: a.orient || 'vertical', vista: a.vista || 'piano',
         expresion: a.verExpr !== false, indicaciones: !!a.indVideo, ...(a.tecladoDinamica ? { dinamica: true } : {}),
-        ...(a.efectosReducidos ? { reducido: true } : {}), ...(a.coleccion ? { coleccion: a.coleccion } : {}),
+        ...(a.partV ? { partitura: copia(a.partV) } : {}), ...(a.efectosReducidos ? { reducido: true } : {}), ...(a.coleccion ? { coleccion: a.coleccion } : {}),
         ...(a.calidadEfectos && a.calidadEfectos !== 'alta' ? { calidad: a.calidadEfectos } : {}), ...(a.movimientoReducido ? { movimientoReducido: true } : {}) },
       legado: { tpl: a.tpl, R: a.R, L: a.L, bg: a.bg, fx: [...fx], amb: copia(Array.isArray(a.amb) ? a.amb : []), plantilla: a.plantilla || null }
     };
@@ -3816,7 +3840,7 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
       salida.amb = (c.ambiente || []).map(x => { const f = C().obtener(x.ref); return f ? { tipo: f.config.tipo, ...(x.intensidad != null ? { intensidad: x.intensidad } : {}), ...(x.ajustes || {}) } : null; }).filter(Boolean);
     }
     salida.names = !!o.nombres; salida.orient = o.orientacion || 'vertical'; salida.colorPor = o.colorPor || 'mano';
-    if (o.vista && o.vista !== 'piano') salida.vista = o.vista;
+    if (o.vista && o.vista !== 'piano') salida.vista = o.vista; if (o.partitura) salida.partV = copia(o.partitura);
     if (o.expresion === false) salida.verExpr = false;
     if (o.indicaciones) salida.indVideo = true;
     if (o.dinamica) salida.tecladoDinamica = true;
@@ -5870,7 +5894,10 @@ self.onmessage=async e=>{
      o: {papel:'A4'|'Carta', orientacion:'vertical'|'horizontal', marca:bool, version,
          agrupar (T11, por defecto sí): corchete por familia (maderas, metales, cuerdas) y barras de compás que unen la familia,
          ocultarVacios (T11): a partir del 2.º sistema no se dibujan los pentagramas sin notas (partitura general),
-         esperas (T11, por defecto sí en las partes): los compases vacíos seguidos se agrupan en un compás de espera con su número} */
+         esperas (T11, por defecto sí en las partes): los compases vacíos seguidos se agrupan en un compás de espera con su número,
+         tira (F8, partitura en vídeo): {ancho} en puntos. Cada sistema sale en su propia hoja, sin cabecera ni pie, y el resultado
+           trae «tira»: dónde queda cada compás y cada cabeza, para que el vídeo ponga el cursor y encienda las notas.
+           partes[i].dinamicas = {matices, reguladores, textos} con posiciones «ini» en unidades (de MK.Dinamicas)} */
   /* familias para los corchetes (los teclados llevan su propia llave y no se agrupan) */
   const FAMILIA = { piccolo: 'maderas', flute: 'maderas', oboe: 'maderas', clarinet: 'maderas', horn: 'metales', trumpet: 'metales',
     violin: 'cuerdas', viola: 'cuerdas', cello: 'cuerdas', strings: 'cuerdas', pizz: 'cuerdas' };
@@ -5900,9 +5927,10 @@ self.onmessage=async e=>{
     o = o || {};
     if (gen.partes.length === 1 && o.esperas !== false) gen = compactarEsperas(gen);
     const numC = ci => { const m = gen.partes[0].md; return m.numeros ? m.numeros[ci] : MK.Partitura.numeroCompas(m, ci); };
-    const [pw0, ph0] = PAPEL[o.papel] || PAPEL.A4, horiz = o.orientacion === 'horizontal', PW = horiz ? ph0 : pw0, PH = horiz ? pw0 : ph0;
-    const mL = 15 * MM, mR = 15 * MM, mT = 14 * MM, mB = 16 * MM;
+    const TIRA = o.tira || null, [pw0, ph0] = TIRA ? [TIRA.ancho, 1e7] : PAPEL[o.papel] || PAPEL.A4, horiz = o.orientacion === 'horizontal', PW = horiz ? ph0 : pw0, PH = horiz ? pw0 : ph0;
+    const mR = TIRA ? 6 : 15 * MM, mT = TIRA ? 0 : 14 * MM, mB = TIRA ? 0 : 16 * MM; let mL = 15 * MM;
     const staves = []; gen.partes.forEach((p, pi) => (p.md.pentagramas || []).forEach((pe, k) => staves.push({ pi, id: pe.id, clave: pe.clave, base: pe.base, primero: k === 0, ultimo: k === p.md.pentagramas.length - 1, piano: p.md.pentagramas.length === 2 })));
+    if (TIRA) mL = staves.some(x => x.piano) ? 16 : 6;
     const nSt = staves.length, sp = o.espacio || (nSt <= 2 ? 5.6 : nSt <= 4 ? 4.9 : nSt <= 8 ? 4.2 : 3.6), esc = sp / 250;
     const U = gen.U, M = gen.M, nComp = gen.nComp, md0 = gen.partes[0].md, ton0 = gen.tonalidad;
     // «pizz.» y «arco» solo donde cambia la forma de tocar (no en cada nota)
@@ -5913,6 +5941,7 @@ self.onmessage=async e=>{
       its.forEach(it => { const ahora = it.ids.some(id => (mks.get(id) || {}).pizz); if (ahora && !pz) textoCuerda.set(it, 'pizz.'); else if (!ahora && pz) textoCuerda.set(it, 'arco'); pz = ahora; }); });
     const variasPartes = gen.partes.length > 1;
     const stats = { notas: 0, cabezas: 0, silencios: 0, compases: nComp, sistemas: 0, paginas: 0, ids: new Set() };
+    const geo = TIRA ? { sistemas: [], cabezas: [] } : null;
 
     /* 1. anchura natural de cada compás (columnas comunes a todas las partes) */
     const comp = [];
@@ -5952,13 +5981,18 @@ self.onmessage=async e=>{
     function tonParte(pi, ci) { const p = gen.partes[pi]; let k = p.ton || ton0; for (let i = 1; i <= ci; i++) { const C = p.md.compases[i]; if (C && C.cambioTon) k = C.cambioTon; } return k; }
 
     /* 3. alturas por sistema (según las notas que salen por arriba o por abajo) */
+    // F8: sitio para los matices y las indicaciones que salen de las automatizaciones (solo en la tira del vídeo)
+    const dinDe = st => (TIRA && st.primero && gen.partes[st.pi].dinamicas) || null;
+    const renglones = D => ['rev', 'bri', 'vib'].filter(p => D.textos.some(t => t.p === p));   // cada efecto tiene su propio renglón: nunca se pisan
+    const extra = st => { const D = dinDe(st); return D ? { masAbajo: D.matices.length || D.reguladores.length ? sp * 3 : 0, masArriba: renglones(D).length * sp * 2.1 } : {}; };
     sistemas.forEach(S => {
       S.st = staves.map(st => {
         let hi = st.base + 8, lo = st.base, din = false;
         for (let ci = S.ini; ci < S.fin; ci++) { const C = gen.partes[st.pi].md.compases[ci]; if (!C) continue; for (const v of [1, 2]) for (const it of C.pent[st.id][v]) if (it.tipo === 'n') for (const z of it.notas) { hi = Math.max(hi, z.paso); lo = Math.min(lo, z.paso);
           const mk = gen.partes[st.pi].marcas && gen.partes[st.pi].marcas.get(z.id); if (mk && mk.dyn) din = true; } }
-        return { arriba: Math.max(sp * 2.5, (hi - st.base - 8) * sp / 2 + sp * 3.2), abajo: Math.max(sp * 2.5, (st.base - lo) * sp / 2 + sp * 3.2) + (din ? sp * 2.2 : 0) };
+        return { arriba: Math.max(sp * 2.5, (hi - st.base - 8) * sp / 2 + sp * 3.2), abajo: Math.max(sp * 2.5, (st.base - lo) * sp / 2 + sp * 3.2) + (din ? sp * 2.2 : 0), ...extra(st) };
       });
+      S.st.forEach((e, i) => { e.arriba += (e.masArriba || 0) + (TIRA && i === 0 && S.prim ? sp * 2.4 : 0); e.abajo += e.masAbajo || 0; });
       // pentagramas visibles (T11: sin notas a partir del 2.º sistema se ocultan si se pide; el piano, los dos o ninguno)
       S.vis = staves.map(() => true);
       if (o.ocultarVacios && !S.prim && variasPartes) {
@@ -5974,10 +6008,10 @@ self.onmessage=async e=>{
 
     /* 4. páginas */
     const cabecera = 36 * MM, paginas = []; let pag = null, yy = 0;
-    const nuevaPag = () => { pag = { sistemas: [], y0: paginas.length ? mT + 6 : mT + cabecera }; paginas.push(pag); yy = pag.y0; };
+    const nuevaPag = () => { pag = { sistemas: [], y0: TIRA ? 0 : paginas.length ? mT + 6 : mT + cabecera }; paginas.push(pag); yy = pag.y0; };
     nuevaPag();
     const fondo = PH - mB - 8;
-    sistemas.forEach(S => { const gap = pag.sistemas.length ? sp * 3 : 0; if (pag.sistemas.length && yy + gap + S.alto > fondo) nuevaPag(); else yy += gap; S.top = yy; pag.sistemas.push(S); yy += S.alto; });
+    sistemas.forEach(S => { const gap = pag.sistemas.length ? sp * 3 : 0; if (pag.sistemas.length && (TIRA || yy + gap + S.alto > fondo)) nuevaPag(); else yy += gap; S.top = yy; pag.sistemas.push(S); yy += S.alto; });
     // reparto vertical: las páginas llenas reparten el espacio sobrante entre sistemas
     paginas.forEach((P, i) => { const n = P.sistemas.length; if (n < 2) return; const ult = P.sistemas[n - 1], sobra = fondo - (ult.top + ult.alto); const lleno = (ult.top + ult.alto - P.y0) / (fondo - P.y0);
       if (i === paginas.length - 1 && lleno < .75) return; const extra = Math.min(sobra / (n - 1), sp * 8); P.sistemas.forEach((S, k) => { S.top += extra * k; }); });
@@ -5985,7 +6019,8 @@ self.onmessage=async e=>{
     /* 5. dibujo */
     const hojas = [];
     paginas.forEach((P, pi) => {
-      const H = Hoja(PW, PH); hojas.push(H);
+      const H = Hoja(PW, TIRA ? P.sistemas[0].alto : PH); hojas.push(H);
+      if (TIRA) { P.sistemas[0].idx = pi; sistema(H, P.sistemas[0]); return; }
       if (pi === 0) cabeceraPag(H);
       P.sistemas.forEach(S => sistema(H, S));
       // pie: número de página y marca opcional
@@ -5994,7 +6029,7 @@ self.onmessage=async e=>{
       if (pi > 0 && gen.titulo) H.texto(gen.titulo, mL, mT - 2, 7.5, 'i', 0, .5);
     });
     stats.sistemas = sistemas.length; stats.paginas = hojas.length;
-    return { hojas, stats, sp, papel: o.papel || 'A4', orientacion: horiz ? 'horizontal' : 'vertical' };
+    return { hojas, stats, sp, ...(geo ? { tira: geo } : {}), papel: o.papel || 'A4', orientacion: horiz ? 'horizontal' : 'vertical' };
 
     function cabeceraPag(H) {
       const t = gen.titulo || 'Sin título'; let tam = 20; while (ancho(t, tam) > PW - mL - mR - 20 && tam > 11) tam -= 1;
@@ -6036,7 +6071,7 @@ self.onmessage=async e=>{
         if (S.prim) { const xT = x0 + sp * 4 + maxQ(S.ini) * sp * 1.05 + sp * 1.4; cifras(H, gen.firma[0], xT, yb - 3 * sp); cifras(H, gen.firma[1], xT, yb - sp); }
       });
       // tempo al principio y cambios de tempo
-      if (S.prim) marcaTempo(H, gen.bpm, x0 + sp * .3, top(v0) - Math.max(sp * 4.2, S.st[v0].arriba - sp * .3));
+      if (S.prim) marcaTempo(H, gen.bpm, x0 + sp * .3, top(v0) - (TIRA ? S.st[v0].arriba - sp * 2.4 : Math.max(sp * 4.2, S.st[v0].arriba - sp * .3)));
       // compases
       let x = x0 + S.cw; const X = [];
       for (let ci = S.ini; ci < S.fin; ci++) { const m = comp[ci], w = m.w * f; X.push({ ci, x0: x, x1: x + w, m }); x += w; }
@@ -6044,6 +6079,9 @@ self.onmessage=async e=>{
       const xOf = (ci, slot) => { const e = X.find(q => q.ci === ci); if (!e) return x0; const m = e.m; if (m.pos.has(slot)) return e.x0 + m.pos.get(slot) * f;
         const ks = m.ks; if (!ks.length) return e.x0 + sp * 2; let a = null, b = null; for (const k of ks) { if (k <= slot) a = k; else { b = k; break; } }
         const pa = a == null ? sp : m.pos.get(a), pb = b == null ? m.w : m.pos.get(b), sa = a == null ? ci * M : a, sb = b == null ? (ci + 1) * M : b; return e.x0 + (pa + (pb - pa) * (slot - sa) / Math.max(1, sb - sa)) * f; };
+      if (geo) geo.sistemas.push({ ini: S.ini * M, fin: S.fin * M, alto: S.alto, y0: top(v0), y1: top(vN) + 4 * sp,
+        x: slot => { const ci = Math.max(S.ini, Math.min(S.fin - 1, Math.floor(slot / M))), e = X[ci - S.ini], s = Math.max(ci * M, Math.min((ci + 1) * M, slot)); return e.m.ks.length ? xOf(ci, s) : e.x0 + (e.x1 - e.x0) * (s - ci * M) / M; } });
+      if (TIRA) staves.forEach((st, i) => { const D = dinDe(st); if (D && S.vis[i]) automaticas(H, D, S, i, geo.sistemas[geo.sistemas.length - 1].x, x0 + S.cw, xEnd); });
       X.forEach((e, k) => {
         // barras de compás (por parte) y doble barra final
         const fin = e.ci === nComp - 1;
@@ -6058,6 +6096,24 @@ self.onmessage=async e=>{
       staves.forEach((st, si) => { if (S.vis[si]) contenido(H, S, si, X, xOf, xEnd, x0 + S.cw); });
     }
 
+    /* matices, reguladores e indicaciones que vienen de las automatizaciones, todos a la misma altura en cada sistema */
+    function automaticas(H, D, S, i, x, xA, xB) {
+      const a = S.ini * M, b = S.fin * M, yD = S.top + S.y[i] + 4 * sp + S.st[i].abajo - sp * 1.9, ren = renglones(D), y1 = S.top + S.y[i] - S.st[i].arriba + sp * (i === 0 && S.prim ? 4.5 : 2.1), yM = yD - sp * .55;
+      const anchoM = d => d === 'niente' ? ancho(d, sp * 1.7) : [...d].reduce((q, ch) => { const g = MK.Glifos.g['din' + ch.toUpperCase()]; return q + (g.bb[2] - g.bb[0]) * esc - sp * .15; }, 0);
+      const pos = D.matices.filter(m => m.ini >= a && m.ini < b).map(m => { const w = anchoM(m.d), x0 = Math.min(x(m.ini) - sp * .6, xB - w); return { m, x0, x1: x0 + w }; });
+      pos.forEach(({ m, x0 }) => { if (m.d === 'niente') H.texto(m.d, x0, yD, sp * 1.7, 'i'); else dinamica(H, m.d, x0, yD); });
+      D.reguladores.forEach(r => { if (r.fin <= a || r.ini >= b) return; const u0 = Math.max(0, (a - r.ini) / (r.fin - r.ini)), u1 = Math.min(1, (b - r.ini) / (r.fin - r.ini));
+        let x0 = u0 > 0 ? xA : x(r.ini), x1 = u1 < 1 || r.fin >= b ? xB - sp * .6 : x(r.fin);
+        pos.forEach(q => { if (q.x0 <= x0 + sp && q.x1 > x0 - sp) x0 = q.x1 + sp * .6; else if (q.x0 > x0 && q.x0 < x1 + sp) x1 = q.x0 - sp * .5; });   // nunca encima de un matiz
+        if (x1 - x0 < sp * 1.5) return; const h = u => (r.dir > 0 ? u : 1 - u) * sp * .9, h0 = h(u0), h1 = h(u1);
+        H.linea(x0, yM - h0, x1, yM - h1, sp * .13); H.linea(x0, yM + h0, x1, yM + h1, sp * .13); });
+      ren.forEach((p, fila) => { let libre = xA - sp * 2; const yT = y1 + fila * sp * 2.1; D.textos.filter(t => t.p === p).filter(t => t.ini < b && (t.fin || t.ini) >= a).forEach(t => { if (t.ini < a && !(t.fin > a)) return;
+        const txt = t.ini < a ? '(' + t.texto.replace('poco a poco ', '') + ')' : t.texto;   // si viene del sistema anterior, se recuerda entre paréntesis
+        const w = ancho(txt, sp * 1.6), x0 = Math.min(Math.max(libre, t.ini < a ? xA : x(t.ini) - sp * .5), xB - w); if (x0 < libre) return;
+        H.texto(txt, x0, yT, sp * 1.6, 'i'); libre = x0 + w + sp * 1.2;
+        const xf = t.fin ? (t.fin >= b ? xB : x(t.fin)) : 0; for (let q = x0 + w + sp * .6; q < xf - sp * .4; q += sp * 1.3) { H.linea(q, yT - sp * .5, Math.min(q + sp * .7, xf), yT - sp * .5, sp * .1); libre = Math.max(libre, q + sp * 1.6); } }); });
+    }
+
     function armadura(H, k, st, yb, x) { const q = k.quintas || 0, tab = ARM[st.clave] || ARM.sol, L = q > 0 ? tab.s : tab.b;
       for (let i = 0; i < Math.abs(q); i++) H.glifo(q > 0 ? 'sost' : 'bem', x + i * sp * 1.05 - 50 * esc, yb - L[i] * sp / 2 - 134 * esc, esc); }
     function cifras(H, n, x, yc) { const ds = String(n).split(''), g = MK.Glifos.g, s2 = sp * 2 / 718, w = ds.reduce((a, d) => a + (g['cifra' + d].bb[2] - g['cifra' + d].bb[0]) * s2 + sp * .1, 0); let xx = x - w / 2;
@@ -6070,7 +6126,8 @@ self.onmessage=async e=>{
       const y = paso => yb - (paso - st.base) * sp / 2, mid = st.base + 4;
       // lista plana por voz (para ligaduras entre compases y sistemas)
       for (const v of [1, 2]) {
-        const flat = []; for (let ci = 0; ci < nComp; ci++) { const C = P.md.compases[ci]; if (C) for (const it of C.pent[st.id][v]) flat.push([ci, it]); }
+        const flat = [], cA = TIRA ? Math.max(0, S.ini - 1) : 0, cB = TIRA ? Math.min(nComp, S.fin + 1) : nComp; for (let ci = cA; ci < cB; ci++) {   // en la tira basta con los compases vecinos (piezas largas en el móvil)
+          const C = P.md.compases[ci]; if (C) for (const it of C.pent[st.id][v]) flat.push([ci, it]); }
         X.forEach(e => {
           const C = P.md.compases[e.ci]; if (!C) return; const items = C.pent[st.id][v]; if (!items.length) return;
           const dos = C.pent[st.id][2].some(it => it.tipo === 'n');
@@ -6133,7 +6190,7 @@ self.onmessage=async e=>{
       zs.map((z, i) => i).filter(i => zs[i].acc).sort((a, b) => pasos[b] - pasos[a]).forEach(i => { let c = 0; while (cols[c] && cols[c].some(s => Math.abs(s - pasos[i]) < 6)) c++; (cols[c] = cols[c] || []).push(pasos[i]);
         const k = ACC[zs[i].acc] || 'bec', g = MK.Glifos.g[k], w = (g.bb[2] - g.bb[0]) * esc; H.glifo(k, x - hw / 2 - izq - sp * .25 - c * sp * 1.15 - w - g.bb[0] * esc, ys[i] + 134 * esc, esc); });
       // cabezas y puntillos
-      zs.forEach((z, i) => { H.glifo(kc, hx(i) - hw / 2 - gc.bb[0] * esc, ys[i] + 134 * esc, esc); stats.cabezas++;
+      zs.forEach((z, i) => { H.glifo(kc, hx(i) - hw / 2 - gc.bb[0] * esc, ys[i] + 134 * esc, esc); stats.cabezas++; if (geo) geo.cabezas.push({ sis: S.idx, id: zs[i].id, ini: it.ini, x: hx(i), y: ys[i], k: kc, hw });
         if (it.val.endsWith('.')) { const enLinea = (pasos[i] - st.base) % 2 === 0; H.rect(x + hw / 2 + sp * .45 + (desp.some(Boolean) && up ? hw : 0), ys[i] - (enLinea ? sp * .5 : 0) - sp * .16, sp * .32, sp * .32); } });
       // arpegio
       if (it.arp) { const g = MK.Glifos.g.arpegio, a = Math.min(...ys) - sp * .7, b = Math.max(...ys) + sp * .7, xa = x - hw / 2 - izq - sp * .4 - cols.length * sp * 1.15 - sp * .9; H.glifo('arpegio', xa, b, esc, (b - a) / (g.bb[3] - g.bb[1])); }
@@ -6205,9 +6262,9 @@ self.onmessage=async e=>{
   /* ---------- pintar una hoja en un lienzo (vista previa) ---------- */
   const P2D = new Map();
   function caminoSVG(d) { return d; }
-  function pintar(ctx, hoja, escala) {
-    const s = escala || 1; ctx.save(); ctx.scale(s, s); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, hoja.w, hoja.h);
-    const col = g => { const v = Math.round(g * 255); return `rgb(${v},${v},${v})`; };
+  function pintar(ctx, hoja, escala, tinta) {   // tinta (F8): [r, g, b] para dibujar en ese color y con fondo transparente
+    const s = escala || 1; ctx.save(); ctx.scale(s, s); if (!tinta) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, hoja.w, hoja.h); }
+    const col = g => { if (tinta) return `rgba(${tinta.join(',')},${1 - g})`; const v = Math.round(g * 255); return `rgb(${v},${v},${v})`; };
     const glifo = (d) => { let p = P2D.get(d); if (!p) { p = new Path2D(d); P2D.set(d, p); } return p; };
     for (const op of hoja.ops) {
       const t = op[0];
@@ -6224,6 +6281,173 @@ self.onmessage=async e=>{
 
   MK.Grabado = { FAMILIA, compactarEsperas, grabar, pintar, ancho, PAPEL, ARM };
   if (typeof module !== 'undefined') module.exports = MK.Grabado;
+})();
+
+/* ==== nucleo/dinamicas.js ==== */
+/* Mont Keys · Dinámicas escritas a partir de las automatizaciones (F8, partitura en vídeo).
+   Las automatizaciones son curvas [{t: segundos, v: valor}]. Este módulo las LEE y las traduce a escritura musical:
+     volumen  → matices (ppp…ff), reguladores (crescendo / diminuendo) y cambios súbitos
+     reverb, brillo y vibrato → indicaciones con palabras («con reverb», «poco a poco brillante», «sin vibrato»)
+   Nunca cambia las notas, las curvas ni el sonido. Sin dependencias: funciona en Node (pruebas) y en el navegador. */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis, MK = G.MK = G.MK || {};
+  /* los mismos valores de intensidad que usa la reproducción para cada matiz escrito a mano */
+  const VEL = { pp: 30, p: 45, mp: 62, mf: 78, f: 98, ff: 118 };
+  const LIM = [[6, 'niente'], [22, 'ppp'], [38, 'pp'], [54, 'p'], [70, 'mp'], [88, 'mf'], [108, 'f'], [Infinity, 'ff']];
+  const matiz = v => LIM.find(([l]) => v < l)[1];
+  const FX = {
+    rev: { max: 1, est: [[.15, 'seco'], [.5, 'con reverb'], [Infinity, 'mucha reverb']] },
+    bri: { max: 1, est: [[.3, 'oscuro'], [.65, 'sonido natural'], [Infinity, 'brillante']] },
+    vib: { max: 2, est: [[.25, 'sin vibrato'], [1.3, 'con vibrato'], [Infinity, 'mucho vibrato']] }
+  };
+  const estado = (p, v) => FX[p].est.find(([l]) => v < l)[1];
+
+  /* valor de una curva en el instante t (recta entre puntos; fuera, el extremo) */
+  function valor(A, t, def) {
+    if (!A || !A.length) return def; if (t <= A[0].t) return A[0].v; const u = A[A.length - 1]; if (t >= u.t) return u.v;
+    let lo = 0, hi = A.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (A[m].t <= t) lo = m; else hi = m; }
+    const a = A[lo], b = A[hi]; return a.v + (b.v - a.v) * (t - a.t) / ((b.t - a.t) || 1);
+  }
+  /* simplifica una curva (Ramer-Douglas-Peucker con distancia vertical): quita el temblor del dedo y deja la forma */
+  function simplificar(P, eps) {
+    if (P.length < 3) return P.slice(); const deja = new Uint8Array(P.length); deja[0] = deja[P.length - 1] = 1; const pila = [[0, P.length - 1]];
+    while (pila.length) { const [a, b] = pila.pop(); let m = 0, k = -1; const A = P[a], B = P[b], dt = (B.t - A.t) || 1;
+      for (let i = a + 1; i < b; i++) { const d = Math.abs(P[i].v - (A.v + (B.v - A.v) * (P[i].t - A.t) / dt)); if (d > m) { m = d; k = i; } }
+      if (m > eps) { deja[k] = 1; pila.push([a, k], [k, b]); } }
+    return P.filter((_, i) => deja[i]);
+  }
+  /* tramos que suben o bajan de verdad: [{t0, t1, v0, v1}]; lo que apenas se mueve se considera estable */
+  function tramos(curvas, t0, t1, max) {
+    const ts = new Set([t0, t1]); curvas.forEach(A => (A || []).forEach(p => { if (p.t > t0 && p.t < t1) ts.add(p.t); }));
+    let T = [...ts].sort((a, b) => a - b); if (curvas.filter(A => A && A.length).length > 1) T = T.flatMap((t, i) => i ? [(T[i - 1] + t) / 2, t] : [t]);
+    const f = t => curvas.reduce((a, A) => a * valor(A, t, 1), 1), S = simplificar(T.map(t => ({ t, v: f(t) })), .06 * max), out = [];
+    for (let i = 1; i < S.length; i++) { const a = S[i - 1], b = S[i], d = b.v - a.v; if (Math.abs(d) < .04 * max) continue; const u = out[out.length - 1];
+      if (u && Math.sign(u.v1 - u.v0) === Math.sign(d) && a.t - u.t1 < .3) { u.t1 = b.t; u.v1 = b.v; } else out.push({ t0: a.t, t1: b.t, v0: a.v, v1: b.v }); }
+    return { f, lista: out.filter(x => Math.abs(x.v1 - x.v0) >= .1 * max) };
+  }
+  const SUBITO = .4, CERCA = .35;
+
+  /* o: { t0, t1: primera y última nota (s); global, pista: curvas de volumen; base: intensidad habitual de la pista (0–127);
+          manuales: [{t, dyn}] matices escritos por el usuario (mandan siempre); ataques: inicios de nota, para colocar las marcas;
+          fx: { rev: curva, bri: curva, vib: curva } }
+     → { matices: [{t, d}], reguladores: [{t0, t1, dir: 1|-1}], textos: [{t, t1?, texto, p}] } ordenados en el tiempo */
+  function escribir(o) {
+    const R = { matices: [], reguladores: [], textos: [] }, t0 = o.t0, t1 = o.t1; if (!(t1 > t0)) return R;
+    const at = (o.ataques || []).slice().sort((a, b) => a - b), man = (o.manuales || []).filter(m => VEL[m.dyn]).sort((a, b) => a.t - b.t);
+    const ajusta = t => { let m = t, d = .25; for (const a of at) { const e = Math.abs(a - t); if (e < d) { d = e; m = a; } if (a > t + .25) break; } return m; };
+    const hay = A => !!(A && A.length);
+    if (hay(o.global) || hay(o.pista)) {
+      const { f, lista } = tramos([o.global, o.pista], t0, t1, 1), base = t => { let b = o.base || 78; for (const m of man) if (m.t <= t + .02) b = VEL[m.dyn]; return b; };
+      const cerca = t => man.some(m => Math.abs(m.t - t) < CERCA); let ult = null, mi = 0;
+      const hasta = t => { while (mi < man.length && man[mi].t <= t) { ult = matiz(base(man[mi].t) * f(man[mi].t)); mi++; } };   // el matiz escrito a mano manda
+      const pon = t => { const tt = ajusta(t), d = matiz(base(t) * f(t)); hasta(tt); if (d !== ult && !cerca(tt)) R.matices.push({ t: tt, d }); ult = d; };
+      pon(t0);
+      for (const x of lista) { if (x.t1 - x.t0 >= SUBITO) R.reguladores.push({ t0: ajusta(x.t0), t1: ajusta(x.t1), dir: x.v1 > x.v0 ? 1 : -1 }); pon(x.t1); }
+      R.reguladores = R.reguladores.filter(r => r.t1 > r.t0);
+    }
+    for (const p of ['rev', 'bri', 'vib']) { const A = o.fx && o.fx[p]; if (!hay(A)) continue; const { f, lista } = tramos([A], t0, t1, FX[p].max);
+      let ult = estado(p, f(t0)); R.textos.push({ t: t0, texto: ult, p });
+      for (const x of lista) { const e = estado(p, x.v1); if (e === ult) continue; ult = e;
+        if (x.t1 - x.t0 >= 1) R.textos.push({ t: ajusta(x.t0), t1: ajusta(x.t1), texto: 'poco a poco ' + e, p }); else R.textos.push({ t: ajusta(x.t1), texto: e, p }); } }
+    R.textos.sort((a, b) => a.t - b.t);
+    return R;
+  }
+  MK.Dinamicas = { VEL, matiz, estado, valor, simplificar, escribir };
+  if (typeof module !== 'undefined') module.exports = MK.Dinamicas;
+})();
+
+/* ==== nucleo/partitura-video.js ==== */
+/* Mont Keys · Partitura en vídeo (F8, Score View).
+   Dibuja la partitura dentro del fotograma: sistemas que avanzan solos, un cursor y las notas que se encienden al sonar.
+   El grabado es el mismo del PDF (MK.Grabado, en modo «tira»); aquí solo se coloca, se mueve y se ilumina.
+   Todo depende únicamente del instante t: la vista previa y el vídeo exportado son iguales, fotograma a fotograma.
+   P (la prepara la app): { gen: partitura general con dinámicas, posDe(t) → posición en unidades, tiempoDe(pos) → segundos,
+      notas: Map(id → nota), nivel(nota, t) → {vol, rev, bri, vib} (null = esa automatización no existe), papel: 'oscuro' | 'claro' } */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis, MK = G.MK = G.MK || {};
+  const SP = 5, HUECO = SP * 2.2;                             // tamaño del pentagrama y separación entre sistemas, en puntos
+  const TINTA = { oscuro: [243, 239, 230], claro: [28, 26, 23] };
+  const maquetas = new WeakMap();                             // partitura → { ancho en espacios → maqueta }
+  const lim = (x, a, b) => Math.max(a, Math.min(b, x)), suave = u => u * u * (3 - 2 * u);
+  const rgb = c => { const n = parseInt(String(c || '#ffffff').slice(1, 7), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+  const mez = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k)), css = (c, a) => `rgba(${c.join(',')},${a})`;
+
+  /* maqueta para un ancho dado (en espacios de pentagrama) */
+  function maquetar(gen, nEsp) {
+    const r = MK.Grabado.grabar(gen, { tira: { ancho: nEsp * SP }, espacio: SP, esperas: false, agrupar: false }), T = r.tira;
+    let y = 0; T.sistemas.forEach((s, i) => { s.i = i; s.top = y; y += s.alto + HUECO; s.cab = []; s.lienzo = null; });
+    const porId = new Map(); T.cabezas.forEach(c => { (porId.get(c.id) || porId.set(c.id, []).get(c.id)).push(c); T.sistemas[c.sis].cab.push(c); });
+    porId.forEach(L => { L.sort((a, b) => a.ini - b.ini); L.forEach((c, i) => { c.hasta = i + 1 < L.length ? L[i + 1].ini : Infinity; c.primera = i === 0; }); });
+    return { nEsp, w: nEsp * SP, alto: y - HUECO, altoMax: Math.max(...T.sistemas.map(s => s.alto)), sistemas: T.sistemas, hojas: r.hojas, usados: [] };
+  }
+  /* elige el ancho: cómodo de leer en cada formato y, si hay muchas pistas, más pequeño para que quepa un sistema entero */
+  function maqueta(P, w, h) {
+    let M = maquetas.get(P.gen); if (!M) maquetas.set(P.gen, M = new Map()); const k0 = Math.round(w / h * 20); if (M.has(k0)) return M.get(k0);
+    let n = w / h > 2.6 ? 104 : w / h > 1.7 ? 84 : 50, m = maquetar(P.gen, n);
+    for (let i = 0; i < 3 && m.altoMax * w / m.w > h; i++) { n = Math.min(170, Math.ceil(n * Math.min(1.8, m.altoMax * w / m.w / h) * 1.02)); m = maquetar(P.gen, n); if (n >= 170) break; }
+    if (M.size > 4) M.clear(); M.set(k0, m); return m;
+  }
+  /* cada sistema se dibuja una sola vez y se guarda; se conservan los 5 últimos (memoria del móvil) */
+  function lienzoDe(m, s, esc, papel) {
+    const k = esc.toFixed(3) + papel; if (s.lienzo && s.lienzo.k === k) return s.lienzo.c;
+    const w = Math.ceil(m.w * esc), h = Math.ceil(s.alto * esc), c = typeof document !== 'undefined' ? Object.assign(document.createElement('canvas'), { width: w, height: h }) : new OffscreenCanvas(w, h);
+    MK.Grabado.pintar(c.getContext('2d'), m.hojas[s.i], esc, TINTA[papel]); s.lienzo = { k, c };
+    m.usados = m.usados.filter(x => x !== s); m.usados.push(s); while (m.usados.length > 5) { const v = m.usados.shift(); if (v.lienzo) { v.lienzo.c.width = 0; v.lienzo = null; } }
+    return c;
+  }
+  const sistemaEn = (m, pos) => { let i = 0; while (i < m.sistemas.length - 1 && pos >= m.sistemas[i].fin) i++; return i; };
+  /* desplazamiento vertical en t: quieto mientras se lee un sistema y suave al pasar al siguiente */
+  function desplazamiento(m, P, t, hp) {
+    const max = Math.max(0, m.alto - hp); if (!max) return (m.alto - hp) / 2;
+    const top = i => { const s = m.sistemas[i], libre = hp - s.alto; if (s.alto + m.altoMax + HUECO > hp) return s.top - libre / 2;   // solo cabe uno: centrado
+      return lim(s.top - Math.min(SP * 2, Math.max(0, libre / 2)), 0, max); };
+    const i = sistemaEn(m, P.posDe(t)), s = m.sistemas[i]; let y = top(i);
+    if (i < m.sistemas.length - 1) { const u = (t - (P.tiempoDe(s.fin) - .3)) / .6; if (u > 0) y += (top(i + 1) - y) * suave(Math.min(1, u)); }
+    if (i > 0) { const u = (t - (P.tiempoDe(s.ini) - .3)) / .6; if (u < 1) y = top(i - 1) + (top(i) - top(i - 1)) * suave(Math.max(0, u)); }
+    return y;
+  }
+  const PATHS = new Map(), camino = k => { let p = PATHS.get(k); if (!p) PATHS.set(k, p = new Path2D(MK.Glifos.g[k].d)); return p; };
+
+  function dibujar(g, A, P, t, op) {
+    const papel = P.papel === 'claro' ? 'claro' : 'oscuro', m = maqueta(P, A.w, A.h), k = Math.min(A.w / m.w, A.h / m.altoMax), dpr = op.dpr || 1;
+    const x0 = A.x + (A.w - m.w * k) / 2, hp = A.h / k, dy = desplazamiento(m, P, t, hp), pos = P.posDe(t), act = sistemaEn(m, pos), osc = papel === 'oscuro', r = Math.min(A.w, A.h) * .035;
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+    g.beginPath(); if (g.roundRect) g.roundRect(A.x, A.y, A.w, A.h, r); else g.rect(A.x, A.y, A.w, A.h);
+    g.fillStyle = osc ? 'rgba(8,10,14,.66)' : 'rgba(250,247,240,.95)'; g.fill(); g.strokeStyle = osc ? 'rgba(255,255,255,.14)' : 'rgba(0,0,0,.12)'; g.lineWidth = Math.max(1, dpr); g.stroke(); g.clip();
+    for (const s of m.sistemas) {
+      const y = A.y + (s.top - dy) * k, h = s.alto * k; if (y + h < A.y || y > A.y + A.h) continue;
+      const vis = lim((Math.min(y + h, A.y + A.h) - Math.max(y, A.y)) / h, 0, 1), al = (s.i < act ? .45 : 1) * (s.i === act ? 1 : suave(lim((vis - .3) / .7, 0, 1)));
+      if (al < .02) continue;
+      g.globalAlpha = al; g.drawImage(lienzoDe(m, s, k, papel), x0, y);
+      if (s.i === act) cursor(g, s, x0, y, k, pos, P, t, op, osc);
+      for (const c of s.cab) nota(g, c, x0, y, k, pos, P, t, op, osc, al);
+    }
+    g.restore();
+  }
+  function cursor(g, s, x0, y, k, pos, P, t, op, osc) {
+    const x = x0 + s.x(lim(pos, s.ini, s.fin)) * k, a = y + (s.y0 - SP * 1.6) * k, b = y + (s.y1 + SP * 1.6) * k, w = SP * k, c = rgb(op.acento);
+    const gr = g.createLinearGradient(x - w * 1.6, 0, x + w * 1.6, 0); gr.addColorStop(0, css(c, 0)); gr.addColorStop(.5, css(c, osc ? .3 : .22)); gr.addColorStop(1, css(c, 0));
+    g.globalAlpha = 1; g.fillStyle = gr; g.fillRect(x - w * 1.6, a, w * 3.2, b - a); g.fillStyle = css(osc ? mez(c, [255, 255, 255], .4) : c, .85); g.fillRect(x - w * .07, a, w * .14, b - a);
+  }
+  /* la nota que suena: el volumen decide el tamaño y la luz; la reverb, cuánto tarda en apagarse; el brillo aclara; el vibrato ondula */
+  function nota(g, c, x0, y, k, pos, P, t, op, osc, al) {
+    const n = P.notas.get(c.id); if (!n || t < n.s) return;
+    const L = P.nivel(n, t), rev = L.rev == null ? 0 : L.rev, cola = .3 + 2.2 * rev; if (t > n.e + cola) return;
+    if (!c.primera && pos < c.ini - .5) return; if (pos >= c.hasta) return;                     // en una nota ligada se enciende la figura que toca
+    const fin = t > n.e ? 1 - (t - n.e) / cola : 1, f = lim((n.v == null ? 78 : n.v) / 127, .15, 1) * (L.vol == null ? 1 : L.vol), ed = t - n.s, golpe = Math.max(0, 1 - ed / .25);
+    const a = fin * fin * al * lim(.35 + f, 0, 1); if (a < .02) return;
+    let col = rgb(op.colorDe(n)); if (L.bri != null) col = L.bri > .5 ? mez(col, [255, 255, 255], (L.bri - .5) * (osc ? 1 : .3)) : mez(col, [60, 40, 30], (.5 - L.bri) * .9); if (!osc) col = mez(col, [0, 0, 0], .2);
+    const onda = L.vib == null || op.reducido ? 0 : Math.sin(ed * 2 * Math.PI * 5.5) * .22 * L.vib * lim(ed / .3, 0, 1), sp = SP * k, x = x0 + c.x * k, yy = y + c.y * k + onda * sp;
+    const R = sp * (1.1 + 2.4 * f) * (1 + (op.reducido ? 0 : .35 * golpe)), gr = g.createRadialGradient(x, yy, 0, x, yy, R);
+    gr.addColorStop(0, css(col, (osc ? .75 : .5) * a)); gr.addColorStop(.45, css(col, .28 * a)); gr.addColorStop(1, css(col, 0));
+    g.globalAlpha = 1; g.fillStyle = gr; g.fillRect(x - R, yy - R, R * 2, R * 2);
+    if (rev > .15 && !op.reducido) for (let j = 0; j < 2; j++) { const u = (ed - j * .35) / (.6 + 1.6 * rev); if (u <= 0 || u >= 1) continue;   // eco: aros que se abren
+      g.strokeStyle = css(col, .5 * rev * (1 - u) * a); g.lineWidth = Math.max(1, sp * .12); g.beginPath(); g.arc(x, yy, sp * (1 + 4 * rev * u), 0, 7); g.stroke(); }
+    const e = sp / 250 * (1 + (op.reducido ? .1 : .1 + .35 * lim(f, 0, 1.4) * golpe)), b = MK.Glifos.g[c.k].bb;
+    g.save(); g.globalAlpha = lim(a * 1.4, 0, 1); g.translate(x, yy); g.scale(e, -e); g.translate(-(b[0] + b[2]) / 2, -(b[1] + b[3]) / 2); g.fillStyle = css(osc ? mez(col, [255, 255, 255], .15) : col, 1); g.fill(camino(c.k)); g.restore();
+  }
+  MK.PartituraVideo = { dibujar, maqueta, maquetar, desplazamiento, sistemaEn };
+  if (typeof module !== 'undefined') module.exports = MK.PartituraVideo;
 })();
 
 /* ==== nucleo/pdf.js ==== */
@@ -9696,7 +9920,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.21.4';
+const MK_VERSION='2026.12.21.5';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
@@ -10530,6 +10754,31 @@ async function pdfT7(gen,o){const r=MK.Grabado.grabar(gen,Object.assign({},opcGr
 function xmlT7(gen){const hoy=new Date().toISOString().slice(0,10);const t=MK.MusicXML.escribir(gen,{version:MK_VERSION,fecha:hoy});return new Blob([t],{type:'application/vnd.recordare.musicxml+xml'})}
 function nombreArchivoT7(ext){return (String(T7.pref.titulo||nombreBase()).replace(/[\\/:*?"<>|]+/g,'').trim().slice(0,60)||'Partitura')+'.'+ext}
 
+/* ================= F8 · PARTITURA EN VÍDEO =================
+   Reúne lo que necesita MK.PartituraVideo: la partitura general de las pistas visibles, las dinámicas que salen de las
+   automatizaciones (MK.Dinamicas) y el nivel de cada automatización en cada instante. Solo lee: no cambia notas ni sonido.
+   Se rehace solo si algo cambió (se mira como mucho 4 veces por segundo). */
+let PV8=null,PV8K='',PV8T=0;
+const curva8=A=>{let h=(A||[]).length;for(const q of A||[])h=(h*31+q.t*1000+q.v*7919)%1e9;return Math.round(h)};
+function partituraVideo(ya){
+  if(!T7_LISTO||!notes.length)return null;const ahora=performance.now();if(PV8&&!ya&&ahora-PV8T<250){PV8.teclado=st.partV.teclado;PV8.papel=st.partV.papel;return PV8}PV8T=ahora;
+  const oc=st.hide||{},claves=[...new Set(notes.map(n=>n.inst||'piano'))].filter(k=>!oc[k]);if(!claves.length)return null;
+  const F=st.automFX||{},aut=[curva8(st.autom),...claves.map(k=>[curva8((st.automT||{})[k]),...['rev','bri','vib'].map(p=>curva8((F[p]||{})[k]))])];
+  const G8=GRID||{beats:[]},k=JSON.stringify([noteSig(),notes.filter(n=>n.marks||n.art||n.inst||n.h==='L').reduce((h,n)=>{for(const c of (n.inst||'')+(n.art||'')+n.h+(n.marks?JSON.stringify(n.marks):''))h=(h*33+c.charCodeAt(0))%1e9;return h},7),claves,claves.map(q=>q==='piano'?'':instDe(q)),aut,st.ta||{},st.p6,st.sub,st.bpm,G8.beats.length,G8.beats[0],G8.beats[G8.beats.length-1],G8.off,T7.pref.altura]);
+  if(PV8&&k===PV8K){PV8.teclado=st.partV.teclado;PV8.papel=st.partV.papel;return PV8}
+  try{
+    const gen=generalT7({pistas:claves}),T=MK.Tempo,Mp=GRID.mapa,U=gen.U,des=gen.m0*gen.M,posDe=t=>T.pulsoEn(Mp,t)*U-des,tiempoDe=p=>T.tiempoDe(Mp,(p+des)/U);
+    const vol=k2=>(st.automT||{})[k2]||[],fx=(k2,p)=>paramOK(k2,p)?(F[p]||{})[k2]||[]:[];
+    gen.partes.forEach(p=>{p.nombre=p.abrev;const ns=notes.filter(n=>(n.inst||'piano')===p.id);if(!ns.length)return;const vs=ns.map(n=>n.v||78).sort((a,b)=>a-b),at=ns.map(n=>partT(n));
+      const D=MK.Dinamicas.escribir({t0:Math.min(...at),t1:Math.max(...ns.map(n=>partE(n))),global:st.autom,pista:vol(p.id),base:vs[vs.length>>1],ataques:at,manuales:ns.filter(n=>n.marks&&n.marks.dyn).map(n=>({t:partT(n),dyn:n.marks.dyn})),fx:{rev:fx(p.id,'rev'),bri:fx(p.id,'bri'),vib:fx(p.id,'vib')}});
+      if(D.matices.length||D.reguladores.length||D.textos.length)p.dinamicas={matices:D.matices.map(m=>({ini:posDe(m.t),d:m.d})),reguladores:D.reguladores.map(q=>({ini:posDe(q.t0),fin:posDe(q.t1),dir:q.dir})),textos:D.textos.map(q=>({ini:posDe(q.t),fin:q.t1!=null?posDe(q.t1):0,texto:q.texto,p:q.p}))}});
+    const V=MK.Dinamicas.valor,copia=A=>A.map(q=>({t:q.t,v:q.v})),glo=copia(st.autom||[]),C={};claves.forEach(q=>{C[q]={vol:copia(vol(q)),rev:copia(fx(q,'rev')),bri:copia(fx(q,'bri')),vib:copia(fx(q,'vib'))}});
+    const nivel=(n,t)=>{const c=C[n.inst||'piano']||{vol:[],rev:[],bri:[],vib:[]},u=(A)=>A.length?V(A,t,null):null;return {vol:glo.length||c.vol.length?V(glo,t,1)*V(c.vol,t,1):null,rev:u(c.rev),bri:u(c.bri),vib:u(c.vib)}};
+    PV8={gen,posDe,tiempoDe,nivel,notas:new Map(notes.map(n=>[n.id,n])),teclado:st.partV.teclado,papel:st.partV.papel};PV8K=k;
+  }catch(err){console.error('Partitura en vídeo:',err);PV8=null;PV8K=''}
+  return PV8}
+if(window.__mk)window.__mk.partituraVideo=()=>partituraVideo(true);
+
 /* ---------- diálogo: 1 formato · 2 datos · 3 vista previa · 4 descargar ---------- */
 function abrirExportarPartitura(formato){
   if(!notes.length){toast('La pieza está vacía.');return}
@@ -10785,18 +11034,22 @@ function pintarExpr(){const box=$('#xBox');if(!box)return;const n=selNote(),X=n&
 /* altura escrita de los instrumentos transpositores, junto a la nota seleccionada */
 function escritaDe(n){const id=n&&(n.inst?instDe(n.inst):'piano'),I=MK.Partitura&&MK.Partitura.INSTR[id];if(!I||!I.transporte)return '';const q=n.p+I.transporte;return ` · escrita ${NAMES[q%12]}${Math.floor(q/12)-1} (${I.nota||'transpositor'})`}
 {const _spT10=selPanel;selPanel=function(){_spT10();pintarExpr();const n=selNote(),t=escritaDe(n);if(t)['#eSelTxt','#sSelTxt'].forEach(id=>{const el=$(id);if(el&&!el.dataset.t10x)el.insertAdjacentHTML('beforeend',`<span data-t10e>${escT10(t)}</span>`)})}}
-/* vistas: Piano View · Melody View · Horizontal Flow (las mismas notas y colores por pista) */
+/* vistas: Piano View · Melody View · Horizontal Flow · Partitura (las mismas notas y colores por pista) */
+st.partV={teclado:true,papel:'oscuro'};
 {const _eaT10=escenaApp;escenaApp=function(extra){const e=_eaT10(extra);e.vista=st.vista||'piano';e.notas=Object.assign({},e.notas,{expresion:st.verExpr!==false});return e}}
 (function(){const pv=$('#p-visual');if(!pv)return;const d=document.createElement('div');
-  d.innerHTML=`<p class="label">Vista</p><div class="chips" id="vistaSel"><button class="chip" type="button" data-k="piano">Piano View</button><button class="chip" type="button" data-k="melodia">Melody View</button><button class="chip" type="button" data-k="flujo">Horizontal Flow</button></div>
+  d.innerHTML=`<p class="label" style="margin-bottom:6px">Vista</p><div class="chips" id="vistaSel"><button class="chip" type="button" data-k="piano">Piano View</button><button class="chip" type="button" data-k="melodia">Melody View</button><button class="chip" type="button" data-k="flujo">Horizontal Flow</button><button class="chip" type="button" data-k="partitura">Partitura</button></div>
    <p class="hint" id="vistaInfo" style="margin:2px 0 6px"></p>
-   <div class="toggle"><span>Mostrar la expresión<small>Vibrato (línea ondulada), entradas desde abajo, ligados y staccato de las melodías grabadas</small></span><input type="checkbox" class="sw2" id="verExpr"></div>`;
+   <div class="toggle"><span>Mostrar la expresión<small>Vibrato (línea ondulada), entradas desde abajo, ligados y staccato de las melodías grabadas</small></span><input type="checkbox" class="sw2" id="verExpr"></div>
+   <div id="partVBox" hidden><div class="toggle"><span>Teclado y notas debajo<small>Con los efectos de tu colección. Sin él, la partitura ocupa toda la pantalla</small></span><input type="checkbox" class="sw2" id="partVTec"></div>
+    <div class="toggle"><span>Papel claro<small>Fondo de papel y tinta oscura</small></span><input type="checkbox" class="sw2" id="partVPapel"></div></div>`;
   pv.insertBefore(d,pv.firstChild);
-  const INFO={piano:'Teclado tradicional con notas que caen.',melodia:'Sin teclado: un carril por nota, solo en el registro que usa la pieza.',flujo:'Las notas avanzan de derecha a izquierda, con el nombre de cada nota.'};
-  const pintar=()=>{$$('#vistaSel .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===(st.vista||'piano')));$('#vistaInfo').textContent=INFO[st.vista||'piano'];$('#verExpr').checked=st.verExpr!==false};
+  const INFO={piano:'Teclado tradicional con notas que caen.',melodia:'Sin teclado: un carril por nota, solo en el registro que usa la pieza.',flujo:'Las notas avanzan de derecha a izquierda, con el nombre de cada nota.',partitura:'La partitura avanza con la música. Las automatizaciones se escriben solas: matices, crescendos, reverb, brillo y vibrato.'};
+  const pintar=()=>{$$('#vistaSel .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===(st.vista||'piano')));$('#vistaInfo').textContent=INFO[st.vista||'piano'];$('#verExpr').checked=st.verExpr!==false;$('#partVBox').hidden=st.vista!=='partitura';$('#partVTec').checked=st.partV.teclado!==false;$('#partVPapel').checked=st.partV.papel==='claro'};
+  $('#partVTec').onchange=e=>{st.partV={...st.partV,teclado:e.target.checked};marcarCambio()};$('#partVPapel').onchange=e=>{st.partV={...st.partV,papel:e.target.checked?'claro':'oscuro'};marcarCambio()};
   $$('#vistaSel .chip').forEach(b=>b.onclick=()=>{st.vista=b.dataset.k;pintar();marcarCambio()});$('#verExpr').onchange=e=>{st.verExpr=e.target.checked;marcarCambio()};pintar();window._pintarVista=pintar})();
-{const _gsT10=getSettings;getSettings=function(){const a=_gsT10();if(st.vista&&st.vista!=='piano')a.vista=st.vista;if(st.verExpr===false)a.verExpr=false;return a}}
-{const _asT10=applySettings;applySettings=function(a){_asT10(a);st.vista=a&&['piano','melodia','flujo'].includes(a.vista)?a.vista:'piano';st.verExpr=!(a&&a.verExpr===false);if(window._pintarVista)window._pintarVista()}}
+{const _gsT10=getSettings;getSettings=function(){const a=_gsT10();if(st.vista&&st.vista!=='piano')a.vista=st.vista;if(st.partV.teclado===false||st.partV.papel==='claro')a.partV={...st.partV};if(st.verExpr===false)a.verExpr=false;return a}}
+{const _asT10=applySettings;applySettings=function(a){_asT10(a);st.vista=a&&['piano','melodia','flujo','partitura'].includes(a.vista)?a.vista:'piano';st.partV={teclado:!(a&&a.partV&&a.partV.teclado===false),papel:a&&a.partV&&a.partV.papel==='claro'?'claro':'oscuro'};st.verExpr=!(a&&a.verExpr===false);if(window._pintarVista)window._pintarVista()}}
 if(window.__mk)Object.assign(window.__mk,{exportarPistasAudio,EXP_AUD,setExpOrig:v=>{EXP_ORIG=v},prepararAudioExport,fijarExpr,modoExpr,planInterp,convertirMono,crearPiezaMono,recInstrumento,abFuente,FUENTES:()=>FUENTES,BUF_FUENTE:()=>BUF_FUENTE,guardarFuente,selNota:id=>{sel=id;selPanel()}});
 
 /* ================= Teclados visuales (skins del catálogo · colección Mont Essentials) =================
@@ -10820,7 +11073,7 @@ function precargarTeclado(){const S=skinDe(st.teclado);if(!S||typeof MK==='undef
   const ancla=vista&&vista.closest('#p-visual > div');pv.insertBefore(d,ancla?ancla.nextSibling:pv.firstChild);
   const pintar=()=>{$$('#tecSel .tec-op').forEach(b=>b.setAttribute('aria-pressed',(b.dataset.ref||null)===(st.teclado||null)));$('#tecDin').checked=!!st.tecladoDinamica;
     const S=skinDe(st.teclado),e=S&&MK.Texturas?MK.Texturas.estado(S):'';
-    $('#tecInfo').textContent=(st.vista&&st.vista!=='piano')?'Los teclados se ven en Piano View. Melody View y Horizontal Flow no usan teclado.':e==='cargando'?'Cargando el teclado…':e==='error'?'No se pudo cargar este teclado: se usa el estándar.':''};
+    $('#tecInfo').textContent=(st.vista&&st.vista!=='piano'&&st.vista!=='partitura')?'Los teclados se ven en Piano View y en Partitura. Melody View y Horizontal Flow no usan teclado.':e==='cargando'?'Cargando el teclado…':e==='error'?'No se pudo cargar este teclado: se usa el estándar.':''};
   $$('#tecSel .tec-op').forEach(b=>b.onclick=()=>{st.teclado=b.dataset.ref||null;pintar();marcarCambio();
     precargarTeclado().then(r=>{if(st.teclado&&!r)toast('No se pudo cargar el teclado. Se usa el estándar.');pintar()})});
   $('#tecDin').onchange=e=>{st.tecladoDinamica=e.target.checked;marcarCambio()};
@@ -10973,6 +11226,7 @@ function precargarFondo(){const u=fondoArtistico();if(!u||typeof MK==='undefined
    const e=MK.Resolutor.escena(receta,{foto:st.photo||null,video:st.vbg||null,notasLista:notes,pistas,LO,HI,look:LOOK,duracion:DUR});
    Object.assign(e,extra||{});
    e.notas.indicaciones=extra&&extra.indicaciones!=null?!!extra.indicaciones:!!st.indVideo;e.marcaDe=marcaArt;
+   if(e.vista==='partitura')e.partitura=partituraVideo(!!(extra&&extra.textos));
    return e;
   }catch(err){if(!avisadoV0){avisadoV0=true;console.error('Resolutor visual:',err)}return escenaAppLegado(extra)}};
  const _gsV0=getSettings;getSettings=function(){const a=_gsV0();if(typeof MK!=='undefined'&&MK.Migracion){try{a.visual=MK.Migracion.desdeAjustes(a)}catch(err){}}return a};
