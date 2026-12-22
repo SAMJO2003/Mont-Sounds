@@ -7623,7 +7623,7 @@ function buildItems(){
   const per=st.meter*st.sub, res={R:[],L:[]};let maxSlot=0;
   for(const hand of ['R','L']){
     const evs=[];
-    const AS=anaPartitura()||ana;for(const o of AS.on){const ids=o.ids.filter(id=>{const n=notes.find(x=>x.id===id);return n&&n.h===hand&&(st.focus?((n.inst||'piano')===st.focus):(!n.inst||st.scoreInst))});if(!ids.length)continue;
+    const AS=anaPartitura()||ana;for(const o of AS.on){const ids=o.ids.filter(id=>{const n=notes.find(x=>x.id===id);return n&&n.h===hand&&(st.focus?((n.inst||'piano')===st.focus):(!n.inst||conInstrumentos()))});if(!ids.length)continue;
       const ns=ids.map(id=>notes.find(x=>x.id===id));const len=Math.max(1,Math.round(Math.max(...ns.map(n=>partE(n)-partT(n)))/(o.g||AS.g)));
       evs.push({slot:o.slot,ps:[...new Set(ns.map(n=>n.p))].sort((a,b)=>a-b),ids,len,hand})}
     const items=res[hand];let cur=0;
@@ -7754,11 +7754,11 @@ $('#metPlay').onchange=()=>restartIfPlaying();
 // metronome in the record sheet
 let metIv=null,during='clic',countIn=2;
 let metToken=0;const metIvs=new Set();
-function metStop(){metToken++;metIvs.forEach(i=>clearInterval(i));metIvs.clear();clearInterval(metIv);metIv=null;const b=$('#rTry');if(b)b.textContent='Probar metrónomo';document.querySelectorAll('#rBeats i').forEach(d=>d.classList.remove('on'))}
+function metStop(){metToken++;metIvs.forEach(i=>clearInterval(i));metIvs.clear();clearInterval(metIv);metIv=null;const b=$('#rTry');if(b)b.textContent='Probar metrónomo';document.querySelectorAll('#rBeats i,[data-m="pulsos"] i').forEach(d=>d.classList.remove('on'))}
 async function metStart(T,ci,silent){metStop();const my=metToken;await ensureAudio();await wakeAudio();if(my!==metToken)return;let next=T||ac.currentTime+.1,beat=0;const cin=ci??countIn;
   metIv=setInterval(()=>{if(my!==metToken)return;while(next<ac.currentTime+.12){const acc=beat%st.meter===0,inCount=beat<cin*st.meter,b=beat%st.meter;
     if((during==='clic'&&!silent)||inCount)click(next,acc);
-    setTimeout(()=>{$$('#rBeats i').forEach((d,i)=>d.classList.toggle('on',i===b));if(st.vib&&navigator.vibrate)try{navigator.vibrate(acc?30:12)}catch(e){}},Math.max(0,(next-ac.currentTime)*1000));
+    setTimeout(()=>{$$('#rBeats i,[data-m="pulsos"] i').forEach((d,i)=>d.classList.toggle('on',i%st.meter===b));if(st.vib&&navigator.vibrate)try{navigator.vibrate(acc?30:12)}catch(e){}},Math.max(0,(next-ac.currentTime)*1000));
     next+=60/st.recBpm;beat++}},25);metIvs.add(metIv);const rt=$('#rTry');if(rt)rt.textContent='Parar metrónomo'}
 function recMetroUI(){
   const upd=()=>{$('#rBpm').innerHTML=`${st.recBpm}<small>BPM</small>`;$('#rBeats').innerHTML=Array.from({length:st.meter},(_,i)=>`<i class="${i===0?'acc':''}"></i>`).join('');$$('#rMeters .chip').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.k===st.meter));$$('#rCount .chip').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.k===countIn));$$('#rDuring .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===during))};
@@ -7851,7 +7851,7 @@ function micUI(box,onDone,opt={}){
   box.innerHTML=`<button class="recbtn" type="button" data-m="go"><span class="dot"></span>${opt.label||'Grabar'}</button>
   <div data-m="live" hidden style="display:flex;flex-direction:column;gap:8px"><canvas class="wave" data-m="lvl"></canvas>
   <div class="field"><span class="time" data-m="time" style="text-align:left">Preparando…</span><button class="cta" type="button" data-m="stop" style="padding:12px 22px">Detener</button></div></div>
-  <div class="notaviva" data-m="nota" role="img" hidden></div><p class="hint" data-m="msg"></p>`;
+  <div class="beats" data-m="pulsos" hidden></div><div class="notaviva" data-m="nota" role="img" hidden></div><p class="hint" data-m="msg"></p>`;
   const q=k=>box.querySelector(`[data-m="${k}"]`);
   q('go').onclick=()=>micStart(box,q,onDone,opt);
 }
@@ -7868,7 +7868,7 @@ function micStart(box,q,onDone,opt){
   getMic().then(async stream=>{
     try{MIC_NOMBRE=(stream.getAudioTracks()[0]||{}).label||''}catch(e){}
     await p0;try{await ac.resume()}catch(e){}
-    const metro=opt.metro&&$('#rMet')&&$('#rMet').checked;const ci=opt.metro?Math.max(countIn||0,2):0;const T=ac.currentTime+.25;const waitS=.25+ci*st.meter*60/st.recBpm;
+    const metro=opt.metro&&$('#rMet')&&$('#rMet').checked;const aTempo=!!opt.metro&&(metro||!opt.libre),ci=aTempo?Math.max(countIn||0,2):0;if(opt.onTempo)opt.onTempo(metro?st.recBpm:null);if(q('pulsos')){q('pulsos').innerHTML='<i></i>'.repeat(st.meter);q('pulsos').firstChild.className='acc';q('pulsos').hidden=!aTempo||(!metro&&!ci)}const T=ac.currentTime+.25;const waitS=.25+ci*st.meter*60/st.recBpm;
     if(ci>0)metStart(T,ci,!metro);
     q('go').hidden=true;q('live').hidden=false;
     const src=ac.createMediaStreamSource(stream),sp=ac.createScriptProcessor(BUF,1,1),g=ac.createGain();g.gain.value=0;src.connect(sp);sp.connect(g);g.connect(ac.destination);
@@ -7878,8 +7878,8 @@ function micStart(box,q,onDone,opt){
       if(!stopped&&opt.onAudio)try{opt.onAudio(a,ac.sampleRate,q)}catch(_){}
       if(!stopped)chunks.push({ts:chunkTime(e),d:new Float32Array(a)})};
     const iv=setInterval(()=>{const el=ac.currentTime-t0;q('time').textContent=el<0?`Prepárate… entra en ${Math.max(1,Math.ceil(-el/(60/st.recBpm)-.001))}`:`● Grabando ${fmt(el)}`;drawWave(cv,lv);if(opt.enHoja&&($('#sheet').hidden||!box.isConnected)){cancelado=true;finish();return}if(el>(opt.max||300))finish()},100);
-    async function finish(){if(stopped)return;stopped=true;setTimeout(()=>{micBusy=false;needRebuild=false},400);setTimeout(()=>{try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}},300);clearInterval(iv);metStop();try{alongSrc&&alongSrc.stop()}catch(e){}if(opt.onStop)try{opt.onStop()}catch(e){}try{sp.disconnect();src.disconnect();g.disconnect()}catch(e){}stream.getTracks().forEach(t=>t.stop());if(cancelado)return;if(q('nota'))q('nota').hidden=true;
-      const R=opt.metro||opt.alignAlways?getLatency():0;const xa=alignChunks(chunks,t0,R);const n=xa.length;if(n<ac.sampleRate*.5){q('live').hidden=true;q('go').hidden=false;q('go').disabled=false;q('go').lastChild.textContent='Grabar';msg.textContent='La grabación fue demasiado corta. Inténtalo otra vez.';return}
+    async function finish(){if(stopped)return;stopped=true;setTimeout(()=>{micBusy=false;needRebuild=false},400);setTimeout(()=>{try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}},300);clearInterval(iv);metStop();try{alongSrc&&alongSrc.stop()}catch(e){}if(opt.onStop)try{opt.onStop()}catch(e){}try{sp.disconnect();src.disconnect();g.disconnect()}catch(e){}stream.getTracks().forEach(t=>t.stop());if(q('pulsos'))q('pulsos').hidden=true;if(cancelado)return;if(q('nota'))q('nota').hidden=true;
+      const R=aTempo||opt.alignAlways?getLatency():0;const xa=alignChunks(chunks,t0,R);const n=xa.length;if(n<ac.sampleRate*.5){q('live').hidden=true;q('go').hidden=false;q('go').disabled=false;q('go').lastChild.textContent='Grabar';msg.textContent='La grabación fue demasiado corta. Inténtalo otra vez.';return}
       q('time').textContent='Procesando…';
       const SR=22050,buf=ac.createBuffer(1,n,ac.sampleRate);buf.getChannelData(0).set(xa);const oc=new OfflineAudioContext(1,Math.ceil(n/ac.sampleRate*SR),SR),s2=oc.createBufferSource();s2.buffer=buf;s2.connect(oc.destination);s2.start();
       const r=await oc.startRendering();q('live').hidden=true;q('go').hidden=false;q('go').disabled=false;q('go').lastChild.textContent='Grabar de nuevo';
@@ -8393,6 +8393,15 @@ async function convertPending(p){
 /* grabar una pieza */
 let PIECE_HRUN=null;
 let SHEET_PID=null,SHEET_OLD=null;
+/* caja de metrónomo, tempo y compás: la misma para el piano y los demás instrumentos (se activa con recMetroUI) */
+function metroHTML(o){return `<div class="box"><div class="toggle"><span>Metrónomo<small>Ayuda a que el ritmo y la partitura salgan más exactos${o.libre?'. Apagado: graba al instante, sin cuenta previa':''}</small></span><input type="checkbox" class="sw2" id="rMet" ${o.apagado?'':'checked'}></div>
+  <div class="field">Tempo<span class="tempo"><button type="button" id="rDn" aria-label="Más lento">−</button><span class="bpm" id="rBpm">${st.recBpm}<small>BPM</small></span><button type="button" id="rUp" aria-label="Más rápido">+</button></span></div>
+  <button class="ghost" type="button" id="rTap" style="text-align:center">Marcar el tempo con el dedo (Tap)</button>
+  <p class="label" style="margin:0">Compás</p><div class="chips" id="rMeters"></div>
+  <p class="label" style="margin:0">Cuenta previa</p><div class="chips" id="rCount"></div>
+  <p class="label" style="margin:0">Mientras grabas</p><div class="chips" id="rDuring"></div>
+  <div class="beats" id="rBeats"></div><button class="ghost" type="button" id="rTry" style="text-align:center">Probar metrónomo</button>
+  ${o.cam?'<p class="hint">Con la cámara abierta, el metrónomo de la app no puede sonar: úsalo para elegir el tempo y pon uno aparte.</p>':'<p class="hint">El metrónomo suena y se ve mientras grabas. Usa auriculares con cable para que el clic no entre en la grabación, o elige "Solo visual".</p>'}</div>`}
 function recPiece(mode,pre){
   pre=pre||{};
   SHEET_PID=null;SHEET_OLD=null;const cam=mode==='cam';let scoreFiles=[];
@@ -8403,14 +8412,7 @@ function recPiece(mode,pre){
   ${salHTML}
   <p>${cam?'Móvil <b>fijo encima del teclado</b>, en horizontal, a 60–80 cm, que se vean todas las teclas que usas. Buena luz y sin sombra sobre las teclas.':'Móvil en <b>trípode o silla a 1 metro</b>, a la altura del teclado, en una sala silenciosa. No lo apoyes encima del piano.'}</p>
   ${cam?'<p class="hint warn">Por ahora la app usa solo el <b>sonido</b> del vídeo: la cámara todavía no reconoce manos ni teclas.</p>':'<p class="hint warn">Modo escucha: precisión aproximada. Podrás corregir las notas en el editor.</p>'}
-  <div class="box"><div class="toggle"><span>Metrónomo<small>Ayuda a que el ritmo y la partitura salgan más exactos</small></span><input type="checkbox" class="sw2" id="rMet" checked></div>
-  <div class="field">Tempo<span class="tempo"><button type="button" id="rDn" aria-label="Más lento">−</button><span class="bpm" id="rBpm">${st.recBpm}<small>BPM</small></span><button type="button" id="rUp" aria-label="Más rápido">+</button></span></div>
-  <button class="ghost" type="button" id="rTap" style="text-align:center">Marcar el tempo con el dedo (Tap)</button>
-  <p class="label" style="margin:0">Compás</p><div class="chips" id="rMeters"></div>
-  <p class="label" style="margin:0">Cuenta previa</p><div class="chips" id="rCount"></div>
-  <p class="label" style="margin:0">Mientras grabas</p><div class="chips" id="rDuring"></div>
-  <div class="beats" id="rBeats"></div><button class="ghost" type="button" id="rTry" style="text-align:center">Probar metrónomo</button>
-  ${cam?'<p class="hint">Con la cámara abierta, el metrónomo de la app no puede sonar: úsalo para elegir el tempo y pon uno aparte.</p>':'<p class="hint">El metrónomo suena y se ve mientras grabas. Usa auriculares con cable para que el clic no entre en la grabación, o elige "Solo visual".</p>'}</div>
+  ${metroHTML({cam})}
   ${cam?'':latBoxHTML()}
   <p class="label" style="margin:0">Partitura (opcional)</p><label class="recbtn alt" for="pScore">Añadir foto o PDF de la partitura</label><input type="file" id="pScore" accept="image/*,application/pdf" multiple hidden><div class="thumbs" id="pThumbs"></div>
   ${cam?`<label class="recbtn" for="pFile"><span class="dot"></span>Grabar vídeo</label><input type="file" id="pFile" accept="video/*" capture="environment" hidden>
@@ -8420,6 +8422,7 @@ function recPiece(mode,pre){
   <div id="pOut"></div>`);
   recMetroUI();wireLatBox($('#sheetbox'));
   $('#pTitle').oninput=e=>pre.titulo=e.target.value;$('#pSal').value=pre.salida&&pre.salida!=='orig'&&pre.salida!=='piano'?pre.salida:'';$('#pSal').onchange=e=>pre.salida=e.target.value||'piano';
+  if(pre.metro===false)$('#rMet').checked=false;$('#rMet').addEventListener('change',e=>pre.metro=e.target.checked);
   if(!cam){recordarEntrada('piano');cablearFuente($('#pFuente'),$('#pFuenteInfo'),null,()=>'piano',k=>{if(k==='piano')return;if(grabando())return false;recInstrumento(k,pre)},{volver:()=>recPiece('audio',pre)})}
   $('#pScore').onchange=e=>{const fs=[...e.target.files];e.target.value='';fs.forEach(f=>{scoreFiles.push(f);if(f.type.startsWith('image/')){const im=document.createElement('img');im.src=URL.createObjectURL(f);im.alt='Partitura';$('#pThumbs').appendChild(im)}else{const s=document.createElement('span');s.className='chip';s.textContent=f.name;$('#pThumbs').appendChild(s)}})};
   const h=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;return hRun(f,null)};
@@ -9193,7 +9196,7 @@ async function previewInst(k){await ensureAudio();try{await ac.resume()}catch(e)
   const mx=document.createElement('div');mx.className='box';mx.id='mixBox';mx.innerHTML='<p class="label" style="margin:0">Instrumentos de la pieza</p><div id="mixList" style="display:flex;flex-direction:column;gap:10px"></div><p class="hint">Para añadir instrumentos: en <b>Notas</b>, selecciona notas y elige un instrumento.</p>';
   $('#p-sound').appendChild(mx);
   // partitura: solo piano o con instrumentos
-  const tg=document.createElement('div');tg.className='toggle';tg.innerHTML='<span>Incluir instrumentos<small>Si está apagado, la partitura muestra solo el piano</small></span><input type="checkbox" class="sw2" id="scInst">';
+  const tg=document.createElement('div');tg.className='toggle';tg.innerHTML='<span>Incluir instrumentos<small>Si está apagado, la partitura muestra solo el piano (si no hay piano, salen siempre)</small></span><input type="checkbox" class="sw2" id="scInst">';
   const ref=$('#scFollow').closest('.toggle');ref.parentNode.insertBefore(tg,ref.nextSibling);$('#scInst').onchange=e=>{st.scoreInst=e.target.checked;drawScore()};
   document.querySelector('[data-tab="sound"]').addEventListener('click',()=>mixUI());
 })();
@@ -10309,7 +10312,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.22.2';
+const MK_VERSION='2026.12.22.3';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
@@ -10928,13 +10931,15 @@ var T6_LISTO=false;
 st.p6={ton:null,tres:true,voces:true,sub:'auto',comp:false};
 let MD6=null,MD6K='',MARCAS6=[];
 function manoDe(n){return n.h==='L'||n.h==='R'?n.h:(n.p>=60?'R':'L')}
-function notasPartitura(){return notes.filter(n=>st.focus?((n.inst||'piano')===st.focus):(!n.inst||st.scoreInst))}
+/* si la pieza no tiene piano, los instrumentos salen siempre: si no, la partitura quedaría vacía */
+function conInstrumentos(){return !!st.scoreInst||!notes.some(n=>!n.inst)}
+function notasPartitura(){const ci=conInstrumentos();return notes.filter(n=>st.focus?((n.inst||'piano')===st.focus):(!n.inst||ci))}
 function tonElegida(){const t=st.p6.ton;return !t?null:t==='ninguna'?{tonica:0,modo:'ninguna'}:t}
 function modelo6(){
   analyze();if(!ana||typeof MK==='undefined'||!MK.Partitura||!T3_LISTO)return null;
   if(!GRID)GRID=computeGrid();if(!GRID||!GRID.mapa)return null;
   const sub=st.p6.sub==='auto'?'auto':ajSubPartitura(),sel=notasPartitura();
-  const k=[noteSig(),notes.reduce((a,n)=>a+(n.h==='L'?(n.id%997)+1:0),0),sub,st.meter,JSON.stringify(st.p6),GRID.beats.length,GRID.beats[0],GRID.beats[GRID.beats.length-1],GRID.off,st.focus||'',st.scoreInst?1:0,sel.length].join('|');
+  const k=[noteSig(),notes.reduce((a,n)=>a+(n.h==='L'?(n.id%997)+1:0),0),sub,st.meter,JSON.stringify(st.p6),GRID.beats.length,GRID.beats[0],GRID.beats[GRID.beats.length-1],GRID.off,st.focus||'',conInstrumentos()?1:0,sel.length].join('|');
   if(MD6&&k===MD6K)return MD6;
   const T=MK.Tempo,Mp=GRID.mapa;
   // si todas las notas son de una sola mano y bajan del Do central, se reparten por registro (solo en la partitura)
@@ -11528,6 +11533,8 @@ function recInstrumento(k0,pre){
    <label class="label" for="iTitle">Título</label><input class="inp" id="iTitle" placeholder="Ej.: Melodía para flauta" value="${esc(pre.titulo||'')}">
    <p class="label" style="margin:0">1 · ¿Qué instrumento vas a grabar?</p><div class="chips" id="iFuente"></div><p class="hint" id="iFuenteInfo" style="margin:0"></p>
    <p class="label" style="margin:0">2 · ¿Cómo quieres que suene? <small style="text-transform:none;letter-spacing:0;opacity:.7">(puedes cambiarlo después, sin volver a grabar)</small></p><div class="chips" id="iInst"></div>
+   ${metroHTML({libre:true,apagado:pre.metro===false})}
+   ${latBoxHTML()}
    <p class="label" style="margin:0">3 · Graba o importa</p><div id="iMic"></div><label class="recbtn alt" for="iFile">O elegir una grabación ya hecha</label><input type="file" id="iFile" accept="audio/*,video/*" hidden>
    <p class="saved" id="iMsg" role="status"></p><div id="iRes" hidden>
     <p class="label" style="margin:0">Expresión al reproducir</p><div class="chips" id="iExpr"><button class="chip" type="button" data-k="virtual" aria-pressed="true">Del instrumento virtual</button><button class="chip" type="button" data-k="mia" aria-pressed="false">Conservar mi expresión</button></div>
@@ -11543,16 +11550,17 @@ function recInstrumento(k0,pre){
     const n=mono.notas.length;if(!n){msg.textContent='No se ha reconocido ninguna nota. Prueba más cerca del micrófono, una nota cada vez.';return}
     const vib=mono.notas.filter(q=>q.x&&q.x.vib).length,leg=mono.notas.filter(q=>q.x&&q.x.art==='legato').length;
     msg.className='saved ok';msg.textContent=`✓ ${n} notas reconocidas en ${String(mono.segundos).replace('.',',')} s${vib?` · ${vib} con vibrato`:''}${leg?` · ${leg} ligadas`:''}.`;$('#iRes').hidden=false;const av=F?'':avisoMicro(fuente);if(av)msg.textContent+=' '+av};
-  $('#iFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;msg.textContent='Leyendo la grabación…';let Ax;try{Ax=await wDecode(f)}catch(err){Ax=await wLiveAsk(f,msg);if(!Ax)return}listo(Ax,f)};
-  micUI($('#iMic'),Ax=>listo(Ax,null),{max:600,label:'Grabar',enHoja:true,onAudio:oyenteDe(()=>fuente)});
-  $('#iVer').onclick=async()=>{if(!A||!mono)return;$('#iVer').disabled=true;try{await crearPiezaMono(($('#iTitle').value||'').trim()||(`${nombreFuente(fuente)} · `+new Date().toLocaleDateString('es')),fuente,inst,A,mono,F,expr)}finally{const b=$('#iVer');if(b)b.disabled=false}}}
-async function crearPiezaMono(titulo,fuente,inst,A,mono,f,expr){
+  $('#iFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;msg.textContent='Leyendo la grabación…';let Ax;try{Ax=await wDecode(f)}catch(err){Ax=await wLiveAsk(f,msg);if(!Ax)return}bpmToma=null;listo(Ax,f)};
+  recMetroUI();wireLatBox($('#sheetbox'));$('#rMet').addEventListener('change',e=>pre.metro=e.target.checked);let bpmToma=null,bpmGrabando=null;
+  micUI($('#iMic'),Ax=>{bpmToma=bpmGrabando;listo(Ax,null)},{max:600,label:'Grabar',enHoja:true,metro:true,libre:true,onTempo:b=>bpmGrabando=b,onAudio:oyenteDe(()=>fuente)});
+  $('#iVer').onclick=async()=>{if(!A||!mono)return;$('#iVer').disabled=true;try{await crearPiezaMono(($('#iTitle').value||'').trim()||(`${nombreFuente(fuente)} · `+new Date().toLocaleDateString('es')),fuente,inst,A,mono,F,expr,bpmToma)}finally{const b=$('#iVer');if(b)b.disabled=false}}}
+async function crearPiezaMono(titulo,fuente,inst,A,mono,f,expr,bpm){
   const original=inst==='orig';if(original)inst=fuenteVirtual(fuente)||'piano';
   const key=inst,pno=key==='piano',color=pno?null:(INST[key]?INST[key].color:null);
   const filas=mono.notas.map(n=>{const a=[n.s,n.e,n.p,n.v,'R',0,null,color,pno?null:key];if(n.x)a.push(null,null,n.x);return a});
   const fu={[key]:fichaFuente(A,mono,fuente,0)};
   if(W.db&&W.assets){try{const ab0=audioParaGuardar(f,A),a=await W.assets.upload(ab0,{type:ab0.type||'audio/wav'});fu[key].audio=a.id}catch(e){}}
-  const docData={titulo,modo:'instrumento',instrumento:fuente,duracion:+A.dur.toFixed(1),bpm:null,compas:st.meter,estado:'lista',notas:filas,fuentes:fu,motor:'mont-keys-monofonico',segundos_conversion:mono.segundos,creado:new Date().toISOString()};
+  const docData={titulo,modo:'instrumento',instrumento:fuente,duracion:+A.dur.toFixed(1),bpm:bpm||null,compas:st.meter,estado:'lista',notas:filas,fuentes:fu,motor:'mont-keys-monofonico',segundos_conversion:mono.segundos,creado:new Date().toISOString()};
   let id=null;if(W.db){id='k'+Date.now().toString(36);try{await W.db.doc('piezas/'+id).set(docData)}catch(e){id=null}}
   closeSheet();await openPiece({id,...docData});BUF_FUENTE[key]=bufferDe(A);if(expr==='mia'){trackSet(key).expr='mia';marcarCambio()}
   if(original){cambiarInstrumento(key,'orig');marcarCambio();if(typeof buildPianos==='function')buildPianos();mixUI()}
