@@ -536,6 +536,91 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
   addEventListener('hashchange', () => { const e = leerEnlace(location.hash); if (e && (e.error || e.id !== id)) location.reload(); });
 })();
 
+/* ==== nucleo/importar.js ==== */
+/* Mont Keys · Revisión de proyectos importados (.montkeys.json).
+   Un archivo puede venir de otra persona: se trata como datos, nunca como código.
+   revisar(j): comprueba el archivo y devuelve la pieza limpia, o lanza un error que se puede leer.
+   limpiar(v): copia un dato cambiando los signos que permiten crear HTML por otros iguales a la vista (< > " → ‹ › ”). */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis, MK = G.MK = G.MK || {};
+  const PROHIBIDAS = new Set(['__proto__', 'constructor', 'prototype']);
+  const MAX_ARCHIVO = 600 * 1048576, MAX_NOTAS = 200000, MAX_DUR = 6 * 3600, MAX_HONDO = 24;
+  const COLOR = /^(#[0-9a-f]{3,8}|(rgb|hsl)a?\([\d.,%\s/]+\)|[a-z]{3,20})$/i;
+
+  const texto = s => s.replace(/</g, '‹').replace(/>/g, '›').replace(/"/g, '”').replace(/&(?=#|\w+;)/g, '& ').replace(/url\s*\(/gi, 'url ').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+  const esPlano = v => { const p = Object.getPrototypeOf(v); return p === null || p === Object.prototype || Object.getPrototypeOf(p) === null; };
+  function limpiar(v, hondo = 0) {
+    if (typeof v === 'string') return texto(v);
+    if (!v || typeof v !== 'object') return v;
+    if (!Array.isArray(v) && !esPlano(v)) return v;                    // audio ya decodificado, etc.: no viene del archivo
+    if (hondo > MAX_HONDO) throw new Error('el archivo no tiene un formato válido');
+    if (Array.isArray(v)) return v.map(x => limpiar(x, hondo + 1));
+    const o = {};
+    for (const k of Object.keys(v)) { if (PROHIBIDAS.has(k)) continue;
+      const x = v[k]; if ((k === 'color' || k === 'R' || k === 'L') && typeof x === 'string' && !COLOR.test(x)) { if (k === 'color') o[k] = null; continue; }
+      if (k === 'colPistas' && x && typeof x === 'object') { o[k] = {}; for (const c of Object.keys(x)) if (!PROHIBIDAS.has(c) && COLOR.test(x[c])) o[k][texto(c)] = x[c]; continue; }
+      o[texto(k)] = limpiar(x, hondo + 1); }
+    return o;
+  }
+  const num = (x, a, b) => typeof x === 'number' && x >= a && x <= b;   // NaN e infinito no pasan
+  function tempoValido(v) {                                             // todo «bpm» del mapa debe ser un tempo posible
+    if (!v || typeof v !== 'object') return true;
+    return Object.keys(v).every(k => k === 'bpm' && v[k] != null ? num(v[k], 5, 1000) : tempoValido(v[k]));
+  }
+  function notasValidas(L) {
+    if (!Array.isArray(L) || !L.length) throw new Error('el proyecto no tiene notas');
+    if (L.length > MAX_NOTAS) throw new Error('el proyecto tiene demasiadas notas');
+    return L.map(n => {
+      if (!Array.isArray(n) || !num(n[0], 0, MAX_DUR) || !num(n[1], 0, MAX_DUR) || n[1] < n[0] || !num(n[2], 0, 127) || !num(n[3], 0, 127)) throw new Error('hay notas dañadas en el archivo');
+      const m = n.slice(); if (m[7] != null && !(typeof m[7] === 'string' && COLOR.test(m[7]))) m[7] = null; return m;
+    });
+  }
+  /* instrumentos que esta versión no tiene (o inventados): esas notas pasan al piano, no se pierden */
+  function instrumentos(d, existe) {
+    const aj = d.ajustes && typeof d.ajustes === 'object' ? d.ajustes : {}, F = aj.pistas && typeof aj.pistas === 'object' ? aj.pistas : {}, faltan = new Set();
+    const hay = i => typeof i === 'string' && (existe(i) || existe(i.split('~')[0]));
+    for (const k of Object.keys(F)) { const f = F[k]; if (!f || typeof f !== 'object') { delete F[k]; continue; } if (f.inst != null && !hay(f.inst)) delete f.inst; if (k !== 'piano' && f.inst == null && hay(k)) f.inst = existe(k) ? k : k.split('~')[0]; if (f.nombre != null && typeof f.nombre !== 'string') delete f.nombre; }
+    const vale = k => k === 'piano' || (typeof k === 'string' && (F[k] && F[k].inst ? true : hay(k)));
+    d.notas.forEach(n => { const k = n[10] || n[8]; if (k && !vale(k)) { faltan.add(String(k)); n[8] = null; if (n.length > 10) n[10] = null; } });
+    for (const c of ['extraTracks', 'extraTracksV3']) if (aj[c] != null) aj[c] = Array.isArray(aj[c]) ? aj[c].filter(vale) : [];
+    for (const k of Object.keys(F)) if (!vale(k)) delete F[k];
+    if (Array.isArray(d.pistas)) d.pistas = d.pistas.filter(p => p && (p.id === 'piano' || vale(p.id)));
+    return faltan.size;
+  }
+  /* existe(id): lo da la app; dice si ese instrumento está en esta versión */
+  function pieza(p, existe) {
+    if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('no es un proyecto de Mont Keys');
+    const d = limpiar(p); delete d.id; delete d._buf;                   // el identificador lo pone siempre la app
+    if (typeof p.titulo !== 'string') delete d.titulo; else d.titulo = p.titulo.replace(/</g, '‹').replace(/>/g, '›').slice(0, 200);   // las comillas del título se respetan: siempre se muestra protegido
+    d.notas = notasValidas(d.notas); d.estado = 'lista';
+    if (!num(d.duracion, 0, MAX_DUR)) d.duracion = d.notas.reduce((a, n) => Math.max(a, n[1]), 0);
+    if (d.bpm != null && !num(d.bpm, 5, 1000)) delete d.bpm;
+    if (d.compas != null && !num(d.compas, 1, 32)) delete d.compas;
+    if (d.grid != null && !(num(d.grid.bpm, 5, 1000) && num(d.grid.t0, -MAX_DUR, MAX_DUR))) d.grid = null;
+    if (!tempoValido(d.mapaTempo)) d.mapaTempo = null;
+    if (existe) instrumentos(d, existe);
+    return d;
+  }
+  function revisar(j, existe) {
+    if (j && j.piezaV3 && !j.pieza) j = { ...j, pieza: j.piezaV3 };
+    if (!j || j.app !== 'Mont Keys' || !j.pieza) throw new Error('no es un proyecto de Mont Keys');
+    const P = pieza(j.pieza, existe), pist = n => n[10] || n[8] || null;
+    return { pieza: P, alPiano: j.pieza.notas.filter((n, i) => pist(n) && !pist(P.notas[i])).length, audioWav: typeof j.audioWav === 'string' && j.audioWav ? j.audioWav : null };
+  }
+  /* solo se guarda como audio lo que de verdad empieza como un archivo de audio conocido */
+  function tipoAudio(u) {
+    const a = (i, n) => String.fromCharCode(...u.subarray(i, i + n));
+    if (a(0, 4) === 'RIFF' && a(8, 4) === 'WAVE') return 'audio/wav';
+    if (a(4, 4) === 'ftyp') return 'audio/mp4';
+    if (a(0, 3) === 'ID3' || (u[0] === 0xff && (u[1] & 0xe0) === 0xe0)) return 'audio/mpeg';
+    if (a(0, 4) === 'OggS') return 'audio/ogg'; if (a(0, 4) === 'fLaC') return 'audio/flac'; if (a(0, 4) === 'caff') return 'audio/x-caf';
+    if (a(0, 4) === 'FORM') return 'audio/aiff'; if (u[0] === 0x1a && u[1] === 0x45) return 'audio/webm';
+    if (u[0] === 0x7b) return 'application/json';                       // formato antiguo de la app: WAV dentro de JSON
+    return null;
+  }
+  MK.Importar = { MAX_ARCHIVO, limpiar, pieza, revisar, tipoAudio, COLOR };
+})();
+
 /* ==== nucleo/instrumentos.js ==== */
 /* Mont Keys · Registro de instrumentos y articulaciones.
    Separación en tres capas:
@@ -7812,7 +7897,7 @@ function wRender(){
     if(g('silencio'))rows.push(['Ruido de la sala',g('silencio').ruido_dB+' dB']);if(g('la4')&&g('la4').cents!=null)rows.push(['Afinación (La4)',(g('la4').cents>0?'+':'')+g('la4').cents+' cents']);
     if(g('nivel'))rows.push(['Nivel máximo',g('nivel').pico_dB+' dB']);if(g('dinamica')&&g('dinamica').rango_dB!=null)rows.push(['Rango dinámico',g('dinamica').rango_dB+' dB']);if(g('pedal'))rows.push(['Se apaga en',g('pedal').decaimiento_s+' s'])}
     const nRec=Object.keys(R).length,saved=Object.values(R).filter(x=>x.saved).length;
-    body=`<h2>Tu piano, listo</h2><p class="inst">Perfil de <b>${W.profile.name||'tu piano'}</b> (${{vertical:'vertical',cola:'de cola',digital:'digital',teclado:'teclado'}[W.profile.type]}).</p>
+    body=`<h2>Tu piano, listo</h2><p class="inst">Perfil de <b>${esc(W.profile.name||'tu piano')}</b> (${{vertical:'vertical',cola:'de cola',digital:'digital',teclado:'teclado'}[W.profile.type]}).</p>
     <div class="res">${rows.map(r=>`<div>${r[0]}<b>${r[1]}</b></div>`).join('')||'<div>Sin datos<b>—</b></div>'}</div>${cambios}
     <div class="verdict ${saved?'ok':'warn'}">${nRec} pasos completados (calibración ${W.modo==='rapida'?'rápida':'completa'}). Al tocar <b>Terminar</b> se guarda como tu perfil activo. A partir de ahí, graba todas las piezas que quieras desde Inicio.</div>
     <p class="hint">Sesión: ${W.sid||'—'}</p>
@@ -7863,7 +7948,7 @@ function wDecodeLive(f,onp){
   });
 }
 async function wHandle(step,f,Apre){
-  const out=$('#wOut');out.innerHTML=`<p class="saved">Analizando “${f.name}”…</p>`;
+  const out=$('#wOut');out.innerHTML=`<p class="saved">Analizando “${esc(f.name)}”…</p>`;
   let A=Apre;if(!A){try{A=await wDecode(f)}catch(e){A=await wLiveAsk(f,out);if(!A)return;out.innerHTML='<p class="saved">Analizando…</p>'}}
   const r=wAnalyze(step,A);r.file={nombre:f.name,tipo:f.type,bytes:f.size};
   W.res[step.id]=r;out.innerHTML=wResultHTML({...r,msg:'Guardando…'});drawWave($('#wWave'),r.r);
@@ -8059,7 +8144,7 @@ function renderPieces(){
 }
 (async()=>{try{dbP=await ALMACEN.use('db')}catch(e){}if(!dbP)return;
   dbP.collection('pianos').onSnapshot(s=>{MYPIANOS=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(a.creado).localeCompare(String(b.creado)));const TP=todosPerfiles();if(ACTIVE&&!TP.find(p=>p.id===ACTIVE.id)&&TP.length)setActive(TP[TP.length-1]);if(!ACTIVE&&TP.length&&localStorage.getItem('mk_general')!=='1')setActive(TP[TP.length-1]);homeBanner()},()=>{});
-  dbP.collection('piezas').onSnapshot(s=>{PIECES=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>String(b.creado).localeCompare(String(a.creado)));renderPieces()},()=>{});
+  dbP.collection('piezas').onSnapshot(s=>{PIECES=s.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>String(b.creado).localeCompare(String(a.creado)));renderPieces()},()=>{});
 })();
 function resetEditorState(){if(typeof orig2!=='undefined')orig2=null;st.qBpm=null;st.qdivAuto=true;if(st.playing)stopAll();st.t=0;lastT=0;sel=null;undo=[];origTimes=null;$('#tUndo').disabled=true;st.piano='orig';buildPianos();syncPedal();guessGrid();stats()}
 async function openPiece(p){
@@ -8191,7 +8276,7 @@ function wireMarks(root){
 function selPanel(){
   const n=selNote();
   const fill=(id,html)=>{const el=$(id);if(el)el.innerHTML=html};
-  const txt=n?`<b>${NAMES[n.p%12]}${Math.floor(n.p/12)-1}</b> · ${GRID?(Math.round((beatPos(n.e)-beatPos(n.s))*4)/4)+' tiempos':(n.e-n.s).toFixed(2)+' s'} · mano ${n.h==='R'?'derecha':'izquierda'} · pista ${n.inst&&typeof INST!=='undefined'&&INST[n.inst]?INST[n.inst].name:'Piano'}${n.marks?' · '+Object.entries(n.marks).filter(([k,v])=>v).map(([k,v])=>k==='dyn'?v:({stacc:'staccato',acc:'acento',tr:'trino',ferm:'calderón'})[k]).join(', '):''}`:'Toca una nota para editarla.';
+  const txt=n?`<b>${NAMES[n.p%12]}${Math.floor(n.p/12)-1}</b> · ${GRID?(Math.round((beatPos(n.e)-beatPos(n.s))*4)/4)+' tiempos':(n.e-n.s).toFixed(2)+' s'} · mano ${n.h==='R'?'derecha':'izquierda'} · pista ${n.inst&&typeof INST!=='undefined'&&INST[n.inst]?esc(INST[n.inst].name):'Piano'}${n.marks?' · '+Object.entries(n.marks).filter(([k,v])=>v).map(([k,v])=>k==='dyn'?esc(v):({stacc:'staccato',acc:'acento',tr:'trino',ferm:'calderón'})[k]).join(', '):''}`:'Toca una nota para editarla.';
   fill('#eSelTxt',txt);fill('#sSelTxt',txt);
   document.querySelectorAll('[data-dyn]').forEach(b=>b.setAttribute('aria-pressed',!!(n&&n.marks&&n.marks.dyn===b.dataset.dyn)));
   document.querySelectorAll('[data-art]').forEach(b=>b.setAttribute('aria-pressed',!!(n&&n.marks&&n.marks[b.dataset.art])));
@@ -8680,12 +8765,15 @@ async function backupDownload(){
     const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(doc.titulo||'proyecto').replace(/[^\w\- áéíóúñÁÉÍÓÚÑ]/g,'')+'.montkeys.json';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);
     toast('Copia de seguridad descargada. Guárdala en Archivos o iCloud.')}catch(e){toast('No se pudo crear la copia ('+((e&&e.message)||'error')+').')}
 }
+const instExiste=i=>Object.prototype.hasOwnProperty.call(INST_DEF,i)||(Object.prototype.hasOwnProperty.call(PIANOS,i)&&i!=='orig');
 async function importProject(file){
-  try{const j=JSON.parse(await file.text());if(j&&j.piezaV3&&!j.pieza)j.pieza=j.piezaV3;if(!j||j.app!=='Mont Keys'||!j.pieza)throw new Error('no es un proyecto de Mont Keys');
+  try{if(file.size>MK.Importar.MAX_ARCHIVO)throw new Error('el archivo es demasiado grande');
+    let crudo;try{crudo=JSON.parse(await file.text())}catch(e){throw new Error('no es un proyecto de Mont Keys')}
+    const j=MK.Importar.revisar(crudo,instExiste);   /* el archivo puede venir de otra persona: nucleo/importar.js */
     if(!dbP){toast('No se puede importar en esta vista.');return}
-    let audio=null;if(j.audioWav&&W.assets){const bin=atob(j.audioWav),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);const tp=j.audioTipo||((u[0]===0x52&&u[1]===0x49)?'audio/wav':'audio/mp4');audio=(await W.assets.upload(new Blob([u],{type:tp}),{type:tp})).id}
+    let audio=null;if(j.audioWav&&W.assets){const bin=atob(j.audioWav),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);const tp=MK.Importar.tipoAudio(u);if(tp)audio=(await W.assets.upload(new Blob([u],{type:tp}),{type:tp})).id}
     const id='k'+Date.now().toString(36);await dbP.doc('piezas/'+id).set({...j.pieza,audio,fotogramas:[],partitura:[],importado:new Date().toISOString(),creado:j.pieza.creado||new Date().toISOString()});
-    toast(`Proyecto "${j.pieza.titulo||'importado'}" añadido a Mis piezas.`)}catch(e){toast('No se pudo importar ('+((e&&e.message)||'error')+').')}
+    toast(`Proyecto "${j.pieza.titulo||'importado'}" añadido a Mis piezas.`+(j.alPiano?' Usa un instrumento que esta versión no tiene: esas notas sonarán con piano.':''))}catch(e){toast('No se pudo importar ('+((e&&e.message)||'error')+').')}
 }
 /* interfaz */
 (function(){
@@ -8878,7 +8966,7 @@ async function previewInst(k){await ensureAudio();try{await ac.resume()}catch(e)
 })();
 const _statsI=stats;stats=function(){_statsI();if(notes.length&&!st.userKeys){const lo=Math.min(...notes.map(n=>n.p)),hi=Math.max(...notes.map(n=>n.p));let ch=false;if(lo<LO){LO=Math.max(21,lo-2);while(isBlack(LO))LO--;ch=true}if(hi>HI){HI=Math.min(108,hi+2);while(isBlack(HI))HI++;ch=true}}};
 function mixUI(){const el=$('#mixList');if(!el)return;const ks=[...new Set(notes.map(n=>n.inst||'piano'))];
-  el.innerHTML=ks.map(k=>{const P=INST[k],cnt=notes.filter(n=>(n.inst||'piano')===k).length;return P?`<div class="slider" style="grid-template-columns:100px 1fr 48px"><span style="display:flex;align-items:center;gap:6px"><i style="width:10px;height:10px;border-radius:50%;background:${P.color};display:inline-block"></i>${P.name}</span><input type="range" min="0" max="100" value="${Math.round((st.iv[k]??.8)*100)}" data-iv="${k}" aria-label="Volumen ${P.name}"><button class="chip" type="button" data-im="${k}" aria-pressed="${!!st.im[k]}" style="padding:4px 8px">${st.im[k]?'Off':'On'}</button></div>`:`<p class="hint">Piano · ${cnt} notas (volumen general arriba)</p>`}).join('');
+  el.innerHTML=ks.map(k=>{const P=INST[k],cnt=notes.filter(n=>(n.inst||'piano')===k).length;return P?`<div class="slider" style="grid-template-columns:100px 1fr 48px"><span style="display:flex;align-items:center;gap:6px"><i style="width:10px;height:10px;border-radius:50%;background:${P.color};display:inline-block"></i>${esc(P.name)}</span><input type="range" min="0" max="100" value="${Math.round((st.iv[k]??.8)*100)}" data-iv="${k}" aria-label="Volumen ${esc(P.name)}"><button class="chip" type="button" data-im="${k}" aria-pressed="${!!st.im[k]}" style="padding:4px 8px">${st.im[k]?'Off':'On'}</button></div>`:`<p class="hint">Piano · ${cnt} notas (volumen general arriba)</p>`}).join('');
   el.querySelectorAll('[data-iv]').forEach(r=>r.oninput=()=>{st.iv[r.dataset.iv]=r.value/100;if(ac&&instGains[r.dataset.iv])instBus(r.dataset.iv)});
   el.querySelectorAll('[data-im]').forEach(b=>b.onclick=()=>{const k=b.dataset.im;st.im[k]=!st.im[k];b.setAttribute('aria-pressed',st.im[k]);b.textContent=st.im[k]?'Off':'On';if(ac)instBus(k)});
 }
@@ -8888,14 +8976,14 @@ st.focus=null;
 function trackName(k){return nombrePista(k)}
 function trackBar_old(){const el=$('#trackBar');if(!el)return;const ks=[...new Set(notes.map(n=>n.inst||'piano'))];
   const cur=st.focus&&!ks.includes(st.focus)?null:st.focus;st.focus=cur;
-  el.innerHTML=`<button class="chip" type="button" data-tr="" aria-pressed="${!cur}">Todas</button>`+ks.map(k=>`<button class="chip" type="button" data-tr="${k}" aria-pressed="${cur===k}" style="box-shadow:inset 3px 0 0 ${k==='piano'?'var(--silver)':INST[k].color}">${trackName(k)}</button>`).join('')+`<button class="chip" type="button" id="trNew" style="border-style:dashed">+ Nueva pista</button>`;
+  el.innerHTML=`<button class="chip" type="button" data-tr="" aria-pressed="${!cur}">Todas</button>`+ks.map(k=>`<button class="chip" type="button" data-tr="${k}" aria-pressed="${cur===k}" style="box-shadow:inset 3px 0 0 ${k==='piano'?'var(--silver)':INST[k].color}">${esc(trackName(k))}</button>`).join('')+`<button class="chip" type="button" id="trNew" style="border-style:dashed">+ Nueva pista</button>`;
   el.querySelectorAll('[data-tr]').forEach(b=>b.onclick=()=>{st.focus=b.dataset.tr||null;selSet.clear();sel=null;trackBar();stats();groupPanel();if(st.focus){toast(`Editando solo ${trackName(st.focus)}: añadir, borrar, mover, pegar y la partitura afectan solo a esta pista.`);if(st.tab==='score')drawScore()}else if(st.tab==='score')drawScore()});
   $('#trNew').onclick=newTrackSheet;
 }
 (function(){const bar=document.createElement('div');bar.id='trackBar';bar.className='chips';bar.style.cssText='flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px';const sb=$('.savebar');sb.parentNode.insertBefore(bar,sb.nextSibling);trackBar()})();
 const _statsT=stats;let lastTrackKey='';stats=function(){_statsT();const key=[...new Set(notes.map(n=>n.inst||'piano'))].join(',');if(key!==lastTrackKey){lastTrackKey=key;trackBar()}};
 /* borrar pista desde el mezclador */
-const _mixUI=mixUI;mixUI=function(){_mixUI();const el=$('#mixList');if(!el)return;el.querySelectorAll('[data-im]').forEach(b=>{const k=b.dataset.im,d=document.createElement('button');d.className='chip';d.type='button';d.textContent='Borrar';d.style.padding='4px 8px';d.onclick=()=>{sheet(`<h3>¿Borrar la pista de ${trackName(k)}?</h3><p>Se quitan todas sus notas. Puedes deshacerlo con Deshacer.</p><button class="cta" type="button" id="trDel" style="background:var(--danger);color:#fff">Borrar pista</button>`);$('#trDel').onclick=()=>{pushUndo();notes=notes.filter(n=>n.inst!==k);closeSheet();stats();mixUI();restartIfPlaying();toast('Pista borrada.')}};b.parentNode.appendChild(d);b.parentNode.style.gridTemplateColumns='92px 1fr 44px 58px'})};
+const _mixUI=mixUI;mixUI=function(){_mixUI();const el=$('#mixList');if(!el)return;el.querySelectorAll('[data-im]').forEach(b=>{const k=b.dataset.im,d=document.createElement('button');d.className='chip';d.type='button';d.textContent='Borrar';d.style.padding='4px 8px';d.onclick=()=>{sheet(`<h3>¿Borrar la pista de ${esc(trackName(k))}?</h3><p>Se quitan todas sus notas. Puedes deshacerlo con Deshacer.</p><button class="cta" type="button" id="trDel" style="background:var(--danger);color:#fff">Borrar pista</button>`);$('#trDel').onclick=()=>{pushUndo();notes=notes.filter(n=>n.inst!==k);closeSheet();stats();mixUI();restartIfPlaying();toast('Pista borrada.')}};b.parentNode.appendChild(d);b.parentNode.style.gridTemplateColumns='92px 1fr 44px 58px'})};
 /* grabar una pista nueva escuchando la pieza */
 let PLAY_AT=0;
 function newTrackSheet(pre){
@@ -9005,11 +9093,11 @@ let liveV=1;
   $('#autoClose').onclick=()=>{if(st.autoArm)$('#autoArmB').click();box.hidden=true;fab.hidden=false;$('#autoShowT').checked=false};
   $('#autoRecMini').onclick=()=>$('#autoArmB').click();
   $('#autoParamB').onclick=()=>{if(st.autoArm){toast('Primero termina de grabar (■).');return}const k=autoKey();
-    sheet(`<h3>¿Qué quieres automatizar?</h3><p>Pista: <b>${autoName(k)}</b>. El deslizador controlará esto y podrás grabar sus cambios mientras suena.</p><div class="list" id="apList"></div>${k==='_all'?'<p class="hint">Para reverb, brillo o vibrato elige primero una pista en la barra de pistas.</p>':''}`);
-    $('#apList').innerHTML=Object.entries(PARAMS).map(([p,P])=>{const ok=paramOK(k,p),n=autoArr(k,p).length;return `<button class="ghost" type="button" data-p="${p}" ${ok?'':'disabled'} style="text-align:left;display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;${p===st.autoParam?'border-color:#ffd56e;':''}${ok?'':'opacity:.4;'}"><span><b>${P.name}</b><br><small>${ok?P.desc:(p==='vib'?'Esta pista no tiene vibrato':'Elige una pista')}</small></span><small>${n?'● grabado':''}</small></button>`}).join('');
+    sheet(`<h3>¿Qué quieres automatizar?</h3><p>Pista: <b>${esc(autoName(k))}</b>. El deslizador controlará esto y podrás grabar sus cambios mientras suena.</p><div class="list" id="apList"></div>${k==='_all'?'<p class="hint">Para reverb, brillo o vibrato elige primero una pista en la barra de pistas.</p>':''}`);
+    $('#apList').innerHTML=Object.entries(PARAMS).map(([p,P])=>{const ok=paramOK(k,p),n=autoArr(k,p).length;return `<button class="ghost" type="button" data-p="${p}" ${ok?'':'disabled'} style="text-align:left;display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;${p===st.autoParam?'border-color:#ffd56e;':''}${ok?'':'opacity:.4;'}"><span><b>${esc(P.name)}</b><br><small>${ok?P.desc:(p==='vib'?'Esta pista no tiene vibrato':'Elige una pista')}</small></span><small>${n?'● grabado':''}</small></button>`}).join('');
     $$('#apList [data-p]').forEach(b=>b.onclick=()=>{st.autoParam=b.dataset.p;closeSheet();autoSync();toast(`${PARAMS[st.autoParam].name} de ${autoName(k)}: mueve el deslizador para probar y toca REC para grabarlo.`)})};
   $('#autoDel').onclick=()=>{const k=autoKey(),A=autoArr(k);if(st.autoArm){toast('Primero termina de grabar (■).');return}if(!A.length){toast(`${autoName(k)} no tiene ${PARAMS[st.autoParam].name.toLowerCase()} grabado.`);return}
-    sheet(`<h3>${PARAMS[st.autoParam].name} de ${autoName(k)}</h3><p>¿Qué quieres borrar?</p>${autoPrev[k+st.autoParam]?'<button class="ghost" type="button" id="adUndo" style="text-align:center">Deshacer solo la última toma</button>':''}<button class="cta" type="button" id="adAll" style="background:var(--danger);color:#fff">Borrar toda esta curva de la pista</button>`);
+    sheet(`<h3>${PARAMS[st.autoParam].name} de ${esc(autoName(k))}</h3><p>¿Qué quieres borrar?</p>${autoPrev[k+st.autoParam]?'<button class="ghost" type="button" id="adUndo" style="text-align:center">Deshacer solo la última toma</button>':''}<button class="cta" type="button" id="adAll" style="background:var(--danger);color:#fff">Borrar toda esta curva de la pista</button>`);
     const u=$('#adUndo');if(u)u.onclick=()=>{setAutoArr(k,autoPrev[k+st.autoParam]);delete autoPrev[k+st.autoParam];closeSheet();autoSync();markDirtyAuto();restartIfPlaying();toast('Última toma deshecha.')};
     $('#adAll').onclick=()=>{autoPrev[k+st.autoParam]=A.slice();setAutoArr(k,[]);closeSheet();autoSync();markDirtyAuto();restartIfPlaying();toast(`${PARAMS[st.autoParam].name} de ${autoName(k)} borrado.`)}};
   $('#autoArmB').onclick=()=>{if(!st.autoArm&&!paramOK(autoKey(),st.autoParam)){toast(autoKey()==='_all'?'Elige una pista en la barra para automatizar este efecto.':'Esta pista no tiene vibrato. Elige otro efecto.');return}st.autoArm=!st.autoArm;$('#autoShowT').checked=true;box.hidden=false;fab.hidden=true;autoSync();if(st.autoArm){toast(`Dos compases de preparación y empieza a grabar ${PARAMS[st.autoParam].name.toLowerCase()} de ${autoName(autoKey())}.`);autoCountIn()}else{autoCancelCount();commitAuto();if(st.playing){stopAll()}}};
@@ -9031,7 +9119,7 @@ async function autoCountIn(){
 function autoSync(){if(!paramOK(autoKey(),st.autoParam)&&!st.autoArm)st.autoParam='vol';const k=autoKey(),A=autoArr(k),PP=PARAMS[st.autoParam];$('#autoArmB').textContent=st.autoArm?'■ Terminar de grabar':'● Grabar '+PP.name.toLowerCase();const pb=$('#autoParamB');if(pb){pb.textContent=PP.short+' ▾';pb.style.background=st.autoParam==='vol'?'#ffd56e':PP.line.replace(/,\.\d+\)/,',1)')}const fbl=$('#autoFab');if(fbl&&fbl.lastChild)fbl.lastChild.textContent=PP.name;const rm=$('#autoRecMini');if(rm){rm.textContent=st.autoArm?'■':'REC';rm.style.background=st.autoArm?'#ef6b6b':'rgba(239,107,107,.9)'}
   const fb=$('#autoFab');if(fb)fb.style.borderColor=(A.length||Object.values(st.automFX||{}).some(M=>Object.keys(M).length))?'#ffd56e':'rgba(255,255,255,.25)';$('#autoRecDot').hidden=!st.autoArm;const w=$('#autoWho');if(w)w.textContent=k==='_all'?'Todas':autoName(k);
   const others=Object.keys(st.automT||{}).filter(x=>x!==k).map(autoName);
-  $('#autoHint').innerHTML=`Pista: <b>${autoName(k)}</b>. `+(A.length?`Tiene ${PP.name.toLowerCase()} grabado (${A.length} puntos); al reproducir lo sigue solo.`:`Activa <b>Grabar ${PP.name.toLowerCase()}</b>, reproduce y mueve el deslizador. Solo afectará a esta pista.`)+(k==='_all'?' Elige una pista en la barra para darle su propia dinámica.':'')+(others.length?` Otras pistas con dinámica: ${others.join(', ')}.`:'');
+  $('#autoHint').innerHTML=`Pista: <b>${esc(autoName(k))}</b>. `+(A.length?`Tiene ${PP.name.toLowerCase()} grabado (${A.length} puntos); al reproducir lo sigue solo.`:`Activa <b>Grabar ${PP.name.toLowerCase()}</b>, reproduce y mueve el deslizador. Solo afectará a esta pista.`)+(k==='_all'?' Elige una pista en la barra para darle su propia dinámica.':'')+(others.length?` Otras pistas con dinámica: ${others.join(', ')}.`:'');
   if(!st.playing||st.autoArm)window.__setAutoV(A.length?autoAt(st.t,k):pDef(k,st.autoParam))}
 const autoPrev={};function commitAuto(){if(!autoRec||!autoRec.pts.length){autoRec=null;return}autoPrev[autoRec.k+st.autoParam]=autoArr(autoRec.k).slice();const k=autoRec.k,a=autoRec.t0,b=autoRec.pts[autoRec.pts.length-1].t;
   setAutoArr(k,[...autoArr(k).filter(p=>p.t<a-.01||p.t>b+.01),...autoRec.pts].sort((x,y)=>x.t-y.t));autoRec=null;autoSync();markDirtyAuto()}
@@ -9064,12 +9152,12 @@ var IC_MUTE='<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke=
 function trackBar(){const el=$('#trackBar');if(!el||!IC_EYE)return;st.hide=st.hide||{};const ks=[...new Set([...notes.map(n=>n.inst||'piano'),...(st.extraTracks||[])])];
   const cur=st.focus&&!ks.includes(st.focus)?null:st.focus;st.focus=cur;
   const col=k=>k==='piano'?'var(--silver)':INST[k].color;
-  el.innerHTML=`<button class="chip" type="button" data-tr="" aria-pressed="${!cur}">Todas</button>`+ks.map(k=>`<span class="trk" style="box-shadow:inset 3px 0 0 ${col(k)}"><button class="chip" type="button" data-tr="${k}" aria-pressed="${cur===k}">${trackName(k)}</button><button class="trk-ic" type="button" data-vis="${k}" aria-label="${st.hide[k]?'Mostrar':'Ocultar'} ${trackName(k)}" aria-pressed="${!st.hide[k]}">${st.hide[k]?IC_EYEOFF:IC_EYE}</button><button class="trk-ic" type="button" data-mute="${k}" aria-label="${st.im[k]?'Activar sonido de':'Silenciar'} ${trackName(k)}" aria-pressed="${!st.im[k]}">${st.im[k]?IC_MUTE:IC_SPK}</button><button class="trk-ic" type="button" data-deltr="${k}" aria-label="Borrar pista ${trackName(k)}" style="color:var(--muted)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></span>`).join('')+`<button class="chip" type="button" id="trNew" style="border-style:dashed">+ Nueva pista</button>`;
+  el.innerHTML=`<button class="chip" type="button" data-tr="" aria-pressed="${!cur}">Todas</button>`+ks.map(k=>`<span class="trk" style="box-shadow:inset 3px 0 0 ${col(k)}"><button class="chip" type="button" data-tr="${k}" aria-pressed="${cur===k}">${esc(trackName(k))}</button><button class="trk-ic" type="button" data-vis="${k}" aria-label="${st.hide[k]?'Mostrar':'Ocultar'} ${esc(trackName(k))}" aria-pressed="${!st.hide[k]}">${st.hide[k]?IC_EYEOFF:IC_EYE}</button><button class="trk-ic" type="button" data-mute="${k}" aria-label="${st.im[k]?'Activar sonido de':'Silenciar'} ${esc(trackName(k))}" aria-pressed="${!st.im[k]}">${st.im[k]?IC_MUTE:IC_SPK}</button><button class="trk-ic" type="button" data-deltr="${k}" aria-label="Borrar pista ${esc(trackName(k))}" style="color:var(--muted)"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></span>`).join('')+`<button class="chip" type="button" id="trNew" style="border-style:dashed">+ Nueva pista</button>`;
   el.querySelectorAll('[data-tr]').forEach(b=>b.onclick=()=>{st.focus=b.dataset.tr||null;selSet.clear();sel=null;trackBar();stats();groupPanel();if(st.focus){toast(`Editando solo ${trackName(st.focus)}: añadir, borrar, mover, pegar y la partitura afectan solo a esta pista.`);if(st.tab==='score')drawScore()}else if(st.tab==='score')drawScore()});
   el.querySelectorAll('[data-vis]').forEach(b=>b.onclick=()=>{const k=b.dataset.vis;st.hide[k]=!st.hide[k];if(st.hide[k]){notes.forEach(n=>{if((n.inst||'piano')===k)selSet.delete(n.id)})}trackBar();stats();groupPanel();toast(st.hide[k]?`${trackName(k)} oculto. Sigue sonando salvo que lo silencies.`:`${trackName(k)} visible.`)});
   el.querySelectorAll('[data-mute]').forEach(b=>b.onclick=()=>{const k=b.dataset.mute;st.im[k]=!st.im[k];if(ac&&INST[k])instBus(k);trackBar();if(typeof mixUI==='function')mixUI();restartIfPlaying();toast(st.im[k]?`${trackName(k)} silenciado.`:`${trackName(k)} suena.`)});
   el.querySelectorAll('[data-deltr]').forEach(b=>b.onclick=()=>{const k=b.dataset.deltr,cnt=notes.filter(n=>(n.inst||'piano')===k).length;
-    sheet(`<h3>¿Borrar la pista de ${trackName(k)}?</h3><p>Se quitarán sus ${cnt} notas.${k==='piano'?' La grabación original del piano se silencia para que no siga sonando.':''} Puedes recuperarla con <b>Deshacer</b> (en Notas).</p><button class="cta" type="button" id="trDelYes" style="background:var(--danger);color:#fff">Borrar pista</button>`);
+    sheet(`<h3>¿Borrar la pista de ${esc(trackName(k))}?</h3><p>Se quitarán sus ${cnt} notas.${k==='piano'?' La grabación original del piano se silencia para que no siga sonando.':''} Puedes recuperarla con <b>Deshacer</b> (en Notas).</p><button class="cta" type="button" id="trDelYes" style="background:var(--danger);color:#fff">Borrar pista</button>`);
     $('#trDelYes').onclick=()=>{pushUndo();notes=notes.filter(n=>(n.inst||'piano')!==k);st.extraTracks=(st.extraTracks||[]).filter(x=>x!==k);if(k==='piano')st.im.piano=true;if(st.focus===k)st.focus=null;selSet.clear();sel=null;closeSheet();stats();if(typeof mixUI==='function')mixUI();trackBar();restartIfPlaying();toast(`Pista de ${trackName(k)} borrada.`)}});
   $('#trNew').onclick=()=>newTrackSheet(st.focus||undefined);
 }
@@ -9093,7 +9181,7 @@ instBus=function(k){if(!CH[k]){const c={in:ac.createGain(),lp:ac.createBiquadFil
 function sndTarget(){return st.focus&&st.focus!=='piano'&&INST[st.focus]?st.focus:null}
 function articLabel(a){return a<.2?'Staccato':a<.42?'Corto':a<.58?'Normal':a<.8?'Ligado':'Legato'}
 function syncSoundPanel(){const k=sndTarget(),isP=!k;
-  $('#sndCtx').innerHTML=isP?'Ajustes de sonido: <b>Piano</b>. Elige otra pista en la barra para ajustar su sonido.':`Ajustes de sonido: <b>${INST[k].name}</b>. Solo afectan a esta pista.`;
+  $('#sndCtx').innerHTML=isP?'Ajustes de sonido: <b>Piano</b>. Elige otra pista en la barra para ajustar su sonido.':`Ajustes de sonido: <b>${esc(INST[k].name)}</b>. Solo afectan a esta pista.`;
   ['#pianoLbl','#pianos','#s-pedal'].forEach(q=>{const e=$(q);if(e)e.hidden=!isP});const ph=$('#pedalHint');if(ph)ph.hidden=!isP||st.piano!=='orig';
   $('#s-artic').hidden=isP;$('#s-vibr').hidden=isP||!(INST[k]&&INST[k].vib);
   const t=isP?{reverb:st.reverb,bright:st.bright,vol:st.vol,room:st.room}:trackSet(k);const vol=isP?st.vol:(st.iv[k]??t.vol);
@@ -9211,7 +9299,7 @@ function openSoundCheck(){
   if(typeof dbP==='undefined'||!dbP){if((tries||0)<40)setTimeout(()=>importFromLearn((tries||0)+1),250);return}
   try{localStorage.removeItem('mk_import')}catch(e){}
   (async()=>{try{const j=JSON.parse(raw);if(!j||j.app!=='Mont Keys'||!j.pieza)return;const id='k'+Date.now().toString(36);
-    await dbP.doc('piezas/'+id).set({...j.pieza,audio:null,fotogramas:[],partitura:[],importado:new Date().toISOString()});
+    await dbP.doc('piezas/'+id).set({...MK.Importar.pieza(j.pieza,instExiste),audio:null,fotogramas:[],partitura:[],importado:new Date().toISOString()});
     toast(`"${j.pieza.titulo||'Tu composición'}" está en Mis piezas. Ábrela para darle instrumentos y efectos.`)}catch(e){toast('No pude traer la composición ('+((e&&e.message)||'error')+').')}})()})(0);
 
 /* ================= EXPORTACIÓN REAL (Fase 1) =================
@@ -9670,8 +9758,8 @@ async function kitAbrir(){
 function menuPista(k){
  const pno=k==='piano'||esPianoInst(instDe(k)),actual=salidaOriginal(k)?'orig':(k==='piano'?st.piano:instDe(k));
  const opciones=pno?Object.keys(PIANOS).filter(x=>k==='piano'||x!=='orig').map(x=>[x,PIANOS[x].name]):instOpciones();
- sheet(`<h3>Pista: ${nombrePista(k).replace(/</g,'&lt;')}</h3>
-  <label class="label" for="mpNom">Nombre</label><input class="inp" id="mpNom" value="${(PISTAS[k]&&PISTAS[k].nombre||'').replace(/"/g,'&quot;')}" placeholder="${nombrePista(k).replace(/"/g,'&quot;')} (automático)">
+ sheet(`<h3>Pista: ${esc(nombrePista(k))}</h3>
+  <label class="label" for="mpNom">Nombre</label><input class="inp" id="mpNom" value="${(PISTAS[k]&&PISTAS[k].nombre||'').replace(/"/g,'&quot;')}" placeholder="${esc(nombrePista(k))} (automático)">
   <p class="label" style="margin-top:10px">Instrumento: <b style="text-transform:none">${actual==='orig'?'Tu grabación':nombreInst(actual)}</b></p><button class="ghost" type="button" id="mpLib" style="text-align:center">Cambiar instrumento…</button>
   <label class="label" style="display:flex;align-items:center;gap:8px;margin-top:10px">Color de la pista <input type="color" id="mpCol" value="${colorDePista(k)}"><small style="text-transform:none;letter-spacing:0;opacity:.7">${st.colorPor==='pista'?'':'(se ve al elegir «Por pista» en Visual)'}</small></label>
   <p class="label" style="margin-top:10px">Articulación de la pista</p><div id="mpArt"></div>
@@ -9725,9 +9813,9 @@ mixUI=function(){const el=$('#mixList');if(!el)return;const box=$('#mixBox');if(
  const usadas=pistasUsadas(),primero=i=>usadas.findIndex(x=>x!=='piano'&&instDe(x)===i),ks=usadas.slice().sort((a,b)=>(a==='piano'?-1:b==='piano'?1:(primero(instDe(a))-primero(instDe(b)))||(ordenPista(a)-ordenPista(b))));   // piano primero; pistas del mismo instrumento juntas
  el.innerHTML=ks.map(k=>{const isP=k==='piano',inst=isP?st.piano:instDe(k),col=isP?'var(--silver)':((INST[k]&&INST[k].color)||'#dfe8f5'),vol=isP?st.vol:(st.iv[k]??trackSet(k).vol),pan=isP?(st.pan||0):(trackSet(k).pan||0),S=!!(st.solo&&st.solo[k]),Mu=!!(st.im&&st.im[k]);
   const nInst=isP?(inst==='orig'?'Grabación original':nombreInst(inst)):nombreInst(inst);
-  return `<div class="mxs${sonando(k)?'':' mute'}" style="--c:${col}"><div class="mxs-top"><button class="mxs-nom" type="button" data-lib="${k}" aria-label="Cambiar el instrumento de ${nombrePista(k)}">${nombrePista(k)}<small>${nInst} · ${motorTxt(inst)}</small></button><button class="mxs-b" type="button" data-solo="${k}" aria-pressed="${S}" aria-label="Solo ${nombrePista(k)}">S</button><button class="mxs-b" type="button" data-mut="${k}" aria-pressed="${Mu}" aria-label="Silenciar ${nombrePista(k)}">M</button></div>
-   <div class="mxs-row"><span>Vol</span><input type="range" min="0" max="100" value="${Math.round(vol*100)}" data-vol="${k}" aria-label="Volumen ${nombrePista(k)}"><output>${Math.round(vol*100)}</output></div>
-   <div class="mxs-row"><span>Pan</span><input type="range" min="-100" max="100" step="5" value="${Math.round(pan*100)}" data-pan="${k}" aria-label="Panorama ${nombrePista(k)}"><output>${panTxt(pan)}</output></div>
+  return `<div class="mxs${sonando(k)?'':' mute'}" style="--c:${col}"><div class="mxs-top"><button class="mxs-nom" type="button" data-lib="${k}" aria-label="Cambiar el instrumento de ${esc(nombrePista(k))}">${esc(nombrePista(k))}<small>${nInst} · ${motorTxt(inst)}</small></button><button class="mxs-b" type="button" data-solo="${k}" aria-pressed="${S}" aria-label="Solo ${esc(nombrePista(k))}">S</button><button class="mxs-b" type="button" data-mut="${k}" aria-pressed="${Mu}" aria-label="Silenciar ${esc(nombrePista(k))}">M</button></div>
+   <div class="mxs-row"><span>Vol</span><input type="range" min="0" max="100" value="${Math.round(vol*100)}" data-vol="${k}" aria-label="Volumen ${esc(nombrePista(k))}"><output>${Math.round(vol*100)}</output></div>
+   <div class="mxs-row"><span>Pan</span><input type="range" min="-100" max="100" step="5" value="${Math.round(pan*100)}" data-pan="${k}" aria-label="Panorama ${esc(nombrePista(k))}"><output>${panTxt(pan)}</output></div>
    <div class="mxs-links"><button type="button" data-mas="${k}">Más ajustes</button><button type="button" data-aut="${k}">Automatizar</button>${isP&&origBuf?`<button type="button" data-ab="1" aria-label="Comparar grabación original y piano virtual">A/B → ${st.piano==='orig'?'virtual':'original'}</button>`:''}</div>
    ${!isP&&typeof notasFuera==='function'&&notasFuera(k).length?`<button type="button" class="mxs-warn" data-rango="${k}">⚠ ${notasFuera(k).length} nota${notasFuera(k).length>1?'s':''} fuera del rango de ${nombreInst(inst)}</button>`:''}</div>`}).join('')+
   `<div class="row-btns"><button class="ghost" type="button" id="mxAdd" style="text-align:center">+ Añadir pista</button><button class="ghost" type="button" id="mxPre" style="text-align:center">Presets de orquestación</button></div>`;
@@ -9832,7 +9920,7 @@ function notasFuera(k){return notes.filter(n=>(n.inst||'piano')===k&&fueraRangoN
 function transportarAlRango(k){const I=infoInst(instDe(k));if(!I)return 0;pushUndo();let c=0;
  notes.forEach(n=>{if((n.inst||'piano')!==k||!fueraRangoNota(n))return;let p=n.p;while(p<I.rango[0])p+=12;while(p>I.rango[1])p-=12;if(p>=I.rango[0]&&p<=I.rango[1]){n.p=p;c++}});stats();restartIfPlaying();return c}
 function avisoRango(ks,previo){const lista=ks.map(k=>({k,ns:notasFuera(k)})).filter(x=>x.ns.length);if(!lista.length){if(previo)toast(previo);return false}
- sheet(`<h3>Notas fuera de rango</h3>${previo?`<p>${previo}</p>`:''}${lista.map(x=>`<div class="box"><p style="margin:0"><b>${nombrePista(x.k)}</b>: ${x.ns.length} nota${x.ns.length>1?'s':''} fuera del rango de ${nombreInst(instDe(x.k))} (${rangoTxt(instDe(x.k))}).</p><button class="ghost" type="button" data-tr8="${x.k}" style="text-align:center">Transportar esas notas por octavas</button></div>`).join('')}
+ sheet(`<h3>Notas fuera de rango</h3>${previo?`<p>${esc(previo)}</p>`:''}${lista.map(x=>`<div class="box"><p style="margin:0"><b>${esc(nombrePista(x.k))}</b>: ${x.ns.length} nota${x.ns.length>1?'s':''} fuera del rango de ${nombreInst(instDe(x.k))} (${rangoTxt(instDe(x.k))}).</p><button class="ghost" type="button" data-tr8="${x.k}" style="text-align:center">Transportar esas notas por octavas</button></div>`).join('')}
   <p class="hint">No se cambia nada si no lo eliges. Puedes dejarlas así: suenan igual, pero un músico real no podría tocarlas. En Notas se marcan con un borde naranja.</p>`);
  $$('#sheetbox [data-tr8]').forEach(b=>b.onclick=()=>{const k=b.dataset.tr8,c=transportarAlRango(k);b.disabled=true;b.textContent=`${c} nota${c===1?'':'s'} transportada${c===1?'':'s'} ✓`;mixUI()});return true}
 function crearCapa(origen,inst,oct,o){o=o||{};const k=crearPista(inst);if(!k)return null;const base=Date.now()*10+Math.floor(Math.random()*9);let i=0;
@@ -9847,7 +9935,7 @@ function crearCapa(origen,inst,oct,o){o=o||{};const k=crearPista(inst);if(!k)ret
  lay.onclick=()=>{const ns=selNotes();if(!ns.length){toast('Selecciona primero algunas notas.');return}if(st.ginst==='piano'){toast('Elige un instrumento distinto al piano para la capa.');return}
   pushUndo();const antes=new Set(notes.map(n=>n.id)),k=crearCapa(ns,st.ginst,st.gOct);if(!k)return;selSet.clear();notes.filter(n=>!antes.has(n.id)).forEach(n=>selSet.add(n.id));sel=null;
   st.focus=k;trackBar();stats();groupPanel();mixUI();restartIfPlaying();
-  avisoRango([k],`Capa de ${nombreInst(st.ginst)} en una pista nueva: <b>${nombrePista(k)}</b> (${ns.length} notas${st.gOct?', '+(st.gOct>0?'una octava arriba':'una octava abajo'):''}). Las notas originales no cambian.`)}})();
+  avisoRango([k],`Capa de ${nombreInst(st.ginst)} en una pista nueva: <b>${esc(nombrePista(k))}</b> (${ns.length} notas${st.gOct?', '+(st.gOct>0?'una octava arriba':'una octava abajo'):''}). Las notas originales no cambian.`)}})();
 /* presets orquestales: editables antes de aplicar, guardables como «mis presets», y siempre no destructivos */
 const PRESETS_BASE=[
  {id:'violines',nombre:'Melodía con violines',capas:[{inst:'violin',oct:0,art:'legato',vol:.8}]},
@@ -9868,7 +9956,7 @@ function aplicarPreset(P,O){if(!O.ns.length){toast('No hay notas a las que aplic
 function quitarPreset(id){const ks=Object.keys(PISTAS).filter(k=>PISTAS[k].preset&&PISTAS[k].preset.id===id&&pistasUsadas().includes(k));pushUndo();ks.forEach(k=>{notes=notes.filter(n=>(n.inst||'piano')!==k);st.extraTracks=(st.extraTracks||[]).filter(x=>x!==k);if(st.focus===k)st.focus=null});stats();trackBar();mixUI();restartIfPlaying();return ks.length}
 function hojaPresets(){const O=origenPreset();let P=null;
  const pintar=()=>{const todos=[...PRESETS_BASE,...misPresets().map(x=>({...x,mio:true}))];
-  sheet(`<h3>Presets de orquestación</h3><p style="font-size:13px;margin:0 0 6px">Se aplica a ${O.txt}. Crea pistas nuevas con copias: <b>las notas originales no cambian</b> y luego puedes editar cada capa por separado o quitarlas todas desde el menú de la pista.</p>
+  sheet(`<h3>Presets de orquestación</h3><p style="font-size:13px;margin:0 0 6px">Se aplica a ${esc(O.txt)}. Crea pistas nuevas con copias: <b>las notas originales no cambian</b> y luego puedes editar cada capa por separado o quitarlas todas desde el menú de la pista.</p>
    <div class="chips" id="preLista">${todos.map((x,i)=>`<button class="chip" type="button" data-i="${i}" aria-pressed="${!!(P&&P.id===x.id)}">${x.nombre}${x.mio?' ★':''}</button>`).join('')}</div>
    <div id="preEd"></div>`);
   $$('#preLista [data-i]').forEach(b=>b.onclick=()=>{P=copiaProf(todos[+b.dataset.i]);pintar()});if(P)editor(todos)};
@@ -9879,7 +9967,7 @@ function hojaPresets(){const O=origenPreset();let P=null;
     <div class="fila" style="grid-template-columns:60px 1fr 36px;align-items:center;font-size:12px;color:var(--muted)">Volumen<input type="range" min="0" max="100" value="${Math.round((c.vol??.8)*100)}" data-ci="${i}" data-f="vol"><span>${Math.round((c.vol??.8)*100)}</span></div>
     ${(()=>{const I=infoInst(c.inst),f=I?O.ns.filter(n=>{const p=n.p+(c.oct||0);return p<I.rango[0]||p>I.rango[1]}).length:0;return f?`<p class="hint" style="grid-column:1/-1;margin:0;color:#ffb37e">⚠ ${f} nota${f>1?'s':''} quedarían fuera del rango de ${nombreInst(c.inst)} (${rangoTxt(c.inst)}). Se avisará al aplicar; nada cambia sin tu permiso.</p>`:''})()}</div>`).join('')}
    <button class="ghost" type="button" id="preAdd" style="text-align:center">+ Añadir capa</button>
-   <button class="cta" type="button" id="preOk" style="margin-top:8px">Aplicar a ${O.txt}</button>
+   <button class="cta" type="button" id="preOk" style="margin-top:8px">Aplicar a ${esc(O.txt)}</button>
    <div class="row-btns" style="margin-top:6px"><input class="inp" id="preNom" placeholder="Nombre para guardarlo" value="${P.mio?P.nombre.replace(/"/g,'&quot;'):''}" style="flex:1"><button class="ghost" type="button" id="preSave" style="flex:none;width:auto;padding:6px 12px">Guardar ★</button></div>
    ${P.mio?`<button class="ghost" type="button" id="preBorrar" style="text-align:center;color:var(--danger)">Borrar «${P.nombre}» de mis presets</button>`:''}`;
   ed.querySelectorAll('[data-ci]').forEach(el=>{const ev=el.type==='range'?'oninput':'onchange';el[ev]=()=>{const c=P.capas[+el.dataset.ci],f=el.dataset.f;
@@ -9929,7 +10017,7 @@ function cablearReglasT9(pista,ts){$$('#sheetbox [data-t9]').forEach(b=>dosToque
 function hojaTranscripcion(pista){const ts=TRANSCRIPCIONES.filter(t=>(t.pista||'piano')===pista);
  if(!ts.length){sheet(`<h3>Transcripción original</h3><p>Esta pista no tiene transcripción original guardada: se creó antes de esta versión, a mano o desde la pieza de ejemplo. Las piezas que conviertas a partir de ahora la guardan.</p>`);return}
  const ds=descartadas().filter(q=>(q.pista||'piano')===pista),porRegla={};ds.forEach(q=>{(porRegla[q.regla]=porRegla[q.regla]||[]).push(q)});const nm=x=>NAMES[x%12]+(Math.floor(x/12)-1);
- sheet(`<h3>Transcripción original · ${nombrePista(pista).replace(/</g,'&lt;')}</h3>
+ sheet(`<h3>Transcripción original · ${esc(nombrePista(pista))}</h3>
   <p style="font-size:13px;margin:0 0 6px">La app guarda todo lo que detectó la IA. La limpieza automática descartó o unió <b>${ds.length}</b> nota${ds.length===1?'':'s'}. <b>No son errores confirmados:</b> puedes recuperar las que fueran buenas.</p>
   <div class="toggle"><span>Mostrarlas en Notas<small>Con un contorno naranja discontinuo, sin sonar</small></span><input type="checkbox" class="sw2" id="tdVer" ${VER_DESC?'checked':''}></div>
   ${Object.keys(porRegla).map(r=>`<div class="box" style="gap:6px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>${REGLA_TXT[r]||r} (${porRegla[r].length})</b><button class="chip" type="button" data-rtodas="${r}">Recuperar todas</button></div>
@@ -9941,7 +10029,7 @@ function hojaTranscripcion(pista){const ts=TRANSCRIPCIONES.filter(t=>(t.pista||'
  const tras=()=>{CACHE_DESC=null;stats();restartIfPlaying();markDirtyAuto();hojaTranscripcion(pista)};
  $$('#sheetbox [data-rec]').forEach(b=>b.onclick=()=>{const [ti,i]=b.dataset.rec.split(':').map(Number),q=ds.find(x=>x.ti===ti&&x.i===i);if(!q)return;pushUndo();recuperarDescartada(q);toast(`${nm(q.p)} recuperada (marcada como dudosa para revisarla).`);tras()});
  $$('#sheetbox [data-rtodas]').forEach(b=>b.onclick=()=>{const L=porRegla[b.dataset.rtodas]||[];if(!L.length)return;pushUndo();L.forEach(recuperarDescartada);toast(`${L.length} notas recuperadas (marcadas como dudosas).`);tras()});
- $('#tdVolver').onclick=()=>{sheet(`<h3>¿Volver a la transcripción original?</h3><p>Las notas de <b>${nombrePista(pista).replace(/</g,'&lt;')}</b> se recalculan desde lo que detectó la IA, con la limpieza automática. <b>Tus ediciones en esa pista se pierden</b>, pero puedes recuperarlas con <b>Deshacer</b> (en Notas). Las demás pistas no cambian.</p><button class="cta" type="button" id="tdSi">Volver al original</button>`);
+ $('#tdVolver').onclick=()=>{sheet(`<h3>¿Volver a la transcripción original?</h3><p>Las notas de <b>${esc(nombrePista(pista))}</b> se recalculan desde lo que detectó la IA, con la limpieza automática. <b>Tus ediciones en esa pista se pierden</b>, pero puedes recuperarlas con <b>Deshacer</b> (en Notas). Las demás pistas no cambian.</p><button class="cta" type="button" id="tdSi">Volver al original</button>`);
   $('#tdSi').onclick=()=>{const k=volverAlOriginal(pista);closeSheet();trackBar();if(typeof mixUI==='function')mixUI();toast(`${nombrePista(pista)}: ${k} notas recalculadas desde la transcripción original.`)}};
 }
 
@@ -9988,7 +10076,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.21.6';
+const MK_VERSION='2026.12.21.7';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
@@ -10034,11 +10122,11 @@ if(globalThis.MK_DEV||betaActiva())(function(){
   <p class="label">Ambiente</p><div class="chips" id="dvAmb">${MK.Visual.AMBIENTES.map(a=>`<button class="chip" type="button" data-k="${a}" aria-pressed="${(st.amb||[]).some(x=>x.tipo===a)}">${a.replace('_',' ')}</button>`).join('')}</div>
   <p class="label">Orientación de las notas</p><div class="chips" id="dvOr"><button class="chip" type="button" data-k="vertical" aria-pressed="${(st.orient||'vertical')==='vertical'}">Vertical</button><button class="chip" type="button" data-k="horizontal" aria-pressed="${st.orient==='horizontal'}">Horizontal</button></div>
   <p class="label">Colores</p>${T('dvColPista','Color por pista (en vez de por mano)',st.colorPor==='pista')}
-  <div style="display:flex;flex-wrap:wrap;gap:8px">${usadas.map(k=>`<label style="display:flex;align-items:center;gap:4px;font-size:12px"><input type="color" data-col="${k}" value="${INST[k].color}">${INST[k].name}</label>`).join('')||'<small style="opacity:.6">No hay pistas de instrumentos.</small>'}</div>
+  <div style="display:flex;flex-wrap:wrap;gap:8px">${usadas.map(k=>`<label style="display:flex;align-items:center;gap:4px;font-size:12px"><input type="color" data-col="${k}" value="${INST[k].color}">${esc(INST[k].name)}</label>`).join('')||'<small style="opacity:.6">No hay pistas de instrumentos.</small>'}</div>
   <p class="label" style="margin-top:12px">Vídeo de fondo</p>
   <input type="file" id="dvVid" accept="video/*" style="font-size:12px">
   <p id="dvVidInfo" style="font-size:12px;margin:4px 0">${V?(V.id?'Guardado en este dispositivo (sin duplicados).':'<b style="color:#ffd56e">Solo durante esta sesión</b>: no se pudo guardar en el dispositivo.'):'Sin vídeo.'}${vids.length?` · ${vids.length} vídeo(s) guardado(s)`:''}</p>
-  ${vids.length?`<div class="chips" id="dvVids">${vids.map(x=>`<button class="chip" type="button" data-id="${x.id}" aria-pressed="${!!(V&&V.id===x.id)}">${(x.nombre||'vídeo').slice(0,18)} · ${tamTxt(x.bytes)}</button>`).join('')}</div>`:''}
+  ${vids.length?`<div class="chips" id="dvVids">${vids.map(x=>`<button class="chip" type="button" data-id="${x.id}" aria-pressed="${!!(V&&V.id===x.id)}">${esc((x.nombre||'vídeo').slice(0,18))} · ${tamTxt(x.bytes)}</button>`).join('')}</div>`:''}
   <div id="dvVidCtl" ${V?'':'hidden'}>
    ${R('dvOp','Opacidad',0,1,.05,V?V.opacidad:.6)}${R('dvBr','Brillo',-1,1,.05,V?V.brillo:0)}${R('dvBl','Desenfoque',0,20,1,V?V.desenfoque:0)}${R('dvSc','Escala',.5,3,.05,V?V.escala:1)}
    ${R('dvX','Posición horizontal',-.5,.5,.01,V?V.despX:0)}${R('dvY','Posición vertical',-.5,.5,.01,V?V.despY:0)}${R('dvSp','Velocidad',.25,2,.05,V?V.velocidad:1)}${R('dvOf','Desfase (s)',0,30,.1,V?V.desfase:0)}
@@ -11421,6 +11509,8 @@ function pintarColoresPista(forzar){const ref=$('#swL')&&$('#swL').closest('.fie
  const td=$('#cpTodas');if(td)td.oninput=()=>{for(const k of ks)fijarColorPista(k,td.value);st.colorPor='pista';box.querySelectorAll('[data-cp]').forEach(i=>i.value=td.value);box.querySelectorAll('#cpModo .chip').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k==='pista'))}}
 {const _svC=syncVisual;syncVisual=function(){_svC();try{pintarColoresPista()}catch(e){}}}
 {const _tbC=trackBar;trackBar=function(){_tbC();try{pintarColoresPista()}catch(e){}}}
+/* las piezas importadas antes de esta versión también se revisan al abrirlas */
+{const _opI=openPiece;openPiece=async function(p){if(p&&p.importado){try{const b=p._buf;p={...MK.Importar.pieza(p,instExiste),id:p.id};if(b)p._buf=b}catch(e){toast('No se puede abrir: '+e.message+'.');return}}return _opI(p)}}
 {const _opC=openPiece;openPiece=async function(p){firmaColPistas='';await _opC(p);try{pintarColoresPista(true)}catch(e){}}}
 if(window.__mk)Object.assign(window.__mk,{mezclaFinal:(...a)=>mezclaOffline(...a),exportarFinal:(...a)=>exportarMp4(...a),crearPiezaMono:(...a)=>crearPiezaMono(...a),cambiarInstrumento,salidaOriginal,origenesMezcla,comprobarMezcla,nivelAudioMp4,verificarMp4:(...a)=>verificarMp4(...a),pistasUsadas,nombrePista,colorDePista,fijarColorPista,pintarColoresPista,bibliotecaInstrumentos,menuPista,mixUI:()=>mixUI(),playFinal:()=>play(),bufferDe:(...a)=>bufferDe(...a),abrirFinal:(p)=>openPiece(p),recInstrumento:()=>recInstrumento()});
 if(window.__mk)for(const [k,g] of [['FUENTES',()=>FUENTES],['BUF_FUENTE',()=>BUF_FUENTE],['origBuf',()=>origBuf],['TRANSCRIPCIONES',()=>TRANSCRIPCIONES],['PISTAS',()=>PISTAS]])try{const d=Object.getOwnPropertyDescriptor(window.__mk,k);if(!d||!d.get)Object.defineProperty(window.__mk,k,{get:g,configurable:true})}catch(e){}
