@@ -514,7 +514,7 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
     almacen.setItem(DUENO, ahora); return true;
   }
 
-  const U = MK.Usuario = { actual: null, error: false, control, valido, crear, leerEnlace, enlace, limpiarNombre, nombreBase, nombreClave, cambiarAprender, ACTIVO, DUENO, salir: () => {} };
+  const U = MK.Usuario = { actual: null, error: false, control, valido, crear, leerEnlace, enlace, limpiarNombre, nombreBase, nombreClave, cambiarAprender, COMPARTIDAS, ACTIVO, DUENO, salir: () => {} };
   if (typeof document === 'undefined' || typeof IDBFactory === 'undefined') return;   // en las pruebas sin navegador, nada más
 
   const leer = s => { try { const p = JSON.parse(s.getItem(ACTIVO)); return p && valido(p.id) ? { id: p.id, nombre: limpiarNombre(p.nombre) || 'Mi perfil' } : null; } catch (e) { return null; } };
@@ -619,6 +619,40 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
     return null;
   }
   MK.Importar = { MAX_ARCHIVO, limpiar, pieza, revisar, tipoAudio, COLOR };
+})();
+
+/* ==== nucleo/borrado.js ==== */
+/* Mont Keys · Qué hay que borrar cuando alguien elimina un proyecto (o todos).
+   Aquí solo se decide; quien borra es la app. Dos reglas:
+   1) se van también las copias internas del proyecto (respaldo_v1, respaldo_v2 y respaldo_version);
+   2) una grabación o un vídeo solo se borra si ningún otro proyecto, piano o copia lo usa. */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis, MK = G.MK = G.MK || {};
+  /* de qué proyecto es una clave de la base: 'piezas/k1' · 'respaldo_v1/k1' · 'respaldo_version/<versión>/piezas|k1' */
+  function piezaDe(clave) {
+    const m = /^(?:piezas|respaldo_v1|respaldo_v2)\/([^/]+)$/.exec(clave) || /^respaldo_version\/[^/]+\/piezas\|(.+)$/.exec(clave);
+    return m ? m[1] : null;
+  }
+  /* identificadores de archivos citados en un documento: audio e imágenes (32 cifras hexadecimales) y vídeos (64) */
+  function archivos(v) { return new Set((JSON.stringify(v === undefined ? null : v) || '').match(/(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{32})(?![0-9a-f])/g) || []); }
+  /* docs: [[clave, documento]] · quitar(clave) → true si se borra · enUso: lo que está abierto ahora mismo */
+  function plan(docs, quitar, enUso) {
+    const claves = [], citados = new Set(), vivos = archivos(enUso);
+    for (const [k, v] of docs) { const f = archivos(v); if (quitar(k)) { claves.push(k); f.forEach(x => citados.add(x)); } else f.forEach(x => vivos.add(x)); }
+    const libres = [...citados].filter(x => !vivos.has(x));
+    return { claves, audios: libres.filter(x => x.length === 32), videos: libres.filter(x => x.length === 64) };
+  }
+  /* copias internas cuyo proyecto ya no existe (de eliminaciones hechas con versiones anteriores) */
+  function huerfanos(docs) {
+    const hay = new Set(docs.filter(([k]) => /^piezas\//.test(k)).map(([k]) => piezaDe(k))), m = new Map();
+    for (const [k, v] of docs) { const id = piezaDe(k); if (id && !hay.has(id)) m.set(id, (v && typeof v.titulo === 'string' && v.titulo) || m.get(id) || 'Sin título'); }
+    return m;
+  }
+  /* ajustes y progreso de Aprender del perfil activo; nunca los de otro perfil */
+  function clavesAjustes(todas, id, compartidas) {
+    return todas.filter(k => compartidas.includes(k) || (id ? k.startsWith('mkp_' + id + '_') : /^mk_/.test(k) || /^mkp_0_/.test(k)));
+  }
+  MK.Borrado = { piezaDe, archivos, plan, huerfanos, clavesAjustes };
 })();
 
 /* ==== nucleo/instrumentos.js ==== */
@@ -7582,7 +7616,14 @@ const LocalStore=(()=>{let dbp=null;const L={};
   const assets={async upload(blob,o){const id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');await req('blobs','readwrite',s=>s.put(blob,id));return {id,url:URL.createObjectURL(blob),sizeBytes:blob.size,contentType:(o&&o.type)||blob.type}}};
   const getBlob=id=>req('blobs','readonly',s=>s.get(id));
   assets.delete=async id=>{await req('blobs','readwrite',s=>s.delete(id));return {deleted:true}};
-  return {db,assets,getBlob};
+  /* borra en una sola operación (o todo o nada) los documentos que diga «quitar» y los audios que nadie más use */
+  const leerTodo=st=>new Promise((ok,ko)=>{const o=[],c=st.openCursor();c.onsuccess=()=>{const x=c.result;if(!x){ok(o);return}o.push([String(x.key),x.value]);x.continue()};c.onerror=()=>ko(c.error)});
+  const borrar=async(quitar,enUso)=>{const d=await open();return new Promise((ok,ko)=>{const t=d.transaction(['docs','blobs'],'readwrite'),D=t.objectStore('docs'),B=t.objectStore('blobs');let P=null;
+    t.oncomplete=()=>{notify('piezas');ok(P)};t.onerror=t.onabort=()=>ko(t.error||new Error('no se pudo borrar'));
+    leerTodo(D).then(docs=>{P=MK.Borrado.plan(docs,quitar,enUso);P.claves.forEach(k=>D.delete(k));P.audios.forEach(k=>B.delete(k))}).catch(e=>{try{t.abort()}catch(_){}ko(e)})})};
+  const vaciar=()=>open().then(d=>new Promise((ok,ko)=>{const t=d.transaction(['docs','blobs'],'readwrite');t.objectStore('docs').clear();t.objectStore('blobs').clear();t.oncomplete=()=>ok();t.onerror=t.onabort=()=>ko(t.error)}));
+  const docs=()=>open().then(d=>leerTodo(d.transaction('docs').objectStore('docs')));
+  return {db,assets,getBlob,borrar,vaciar,docs};
 })();
 const ALMACEN={use:async n=>n==='db'?LocalStore.db:n==='assets'?LocalStore.assets:null};
 { const of=window.fetch.bind(window);   // las direcciones /_blob/<id> leen los audios guardados en el dispositivo
@@ -8483,10 +8524,21 @@ VS.addEventListener('pointerup',e=>{
   if(!drag2.moved){undo.pop();if(st.multi&&!n._justAdded){selSet.delete(n.id);sel=null}}
   delete n._justAdded;$('#tUndo').disabled=!undo.length;drag2=null;stats();groupPanel();restartIfPlaying()},true);
 /* 4. Borrar piezas */
+/* documentos, audios y vídeos de fondo; lo que use otro proyecto (o la pieza abierta) se conserva */
+async function borrarProyectos(quitar){
+  const {_buf,...abierta}=CURRENT||{},P=await LocalStore.borrar(quitar,[abierta,FUENTES,st.vbg&&st.vbg.id]);
+  for(const v of P.videos)try{await vdbOp('readwrite',s=>s.delete(v))}catch(e){}
+  return P}
 function confirmDeletePiece(p){
-  sheet(`<h3>¿Eliminar "${esc(p.titulo||'Sin título')}"?</h3><p>Se borrarán la grabación, sus notas y tus cambios. No se puede deshacer.</p><button class="cta" type="button" id="delYes" style="background:var(--danger);color:#fff">Eliminar pieza</button>`);
-  $('#delYes').onclick=async()=>{$('#delYes').disabled=true;try{if(dbP)await dbP.doc('piezas/'+p.id).delete();const ids=[p.audio,...(p.fotogramas||[]),...(p.partitura||[])].filter(Boolean);if(W.assets&&W.assets.delete)for(const id of ids){try{await W.assets.delete(id)}catch(e){}}
-    if(CURRENT&&CURRENT.id===p.id){CURRENT=null}closeSheet();toast('Pieza eliminada.');PIECES=PIECES.filter(x=>x.id!==p.id);renderPieces()}catch(e){toast('No se pudo eliminar ('+((e&&e.code)||'error')+').');$('#delYes').disabled=false}};
+  sheet(`<h3>¿Eliminar "${esc(p.titulo||'Sin título')}"?</h3><p>Se borrarán la grabación, sus notas, tus cambios y las copias internas de este dispositivo. Lo que uses en otros proyectos se conserva. No se puede deshacer.</p><button class="cta" type="button" id="delYes" style="background:var(--danger);color:#fff">Eliminar pieza</button>`);
+  $('#delYes').onclick=async()=>{if(converting){toast('Espera a que termine la conversión de notas y vuelve a intentarlo.');return}
+    $('#delYes').disabled=true;const abierta=CURRENT&&CURRENT.id===p.id?CURRENT:null;
+    try{if(abierta){clearTimeout(saveTimer);for(let i=0;i<50&&saving;i++)await new Promise(r=>setTimeout(r,100));CURRENT=null;dirty=false}   /* que un guardado a medias no la resucite */
+      const antes={F:FUENTES,v:st.vbg};if(abierta){FUENTES={};st.vbg=null}   /* lo de la pieza abierta que se elimina ya no está en uso */
+      try{await borrarProyectos(k=>MK.Borrado.piezaDe(k)===p.id)}catch(e){if(abierta){FUENTES=antes.F;st.vbg=antes.v}throw e}
+      if(abierta)BUF_FUENTE={};
+      closeSheet();toast('Pieza eliminada, con sus copias internas.');PIECES=PIECES.filter(x=>x.id!==p.id);renderPieces()}
+    catch(e){if(abierta)CURRENT=abierta;toast('No se pudo eliminar ('+((e&&(e.message||e.name))||'error')+').');const b=$('#delYes');if(b)b.disabled=false}};
 }
 const _renderPieces=renderPieces;renderPieces=function(){_renderPieces();const el=$('#myPieces');if(!el)return;
   el.querySelectorAll('[data-piece]').forEach(b=>{const row=document.createElement('div');row.className='prow';b.parentNode.insertBefore(row,b);row.appendChild(b);
@@ -10076,7 +10128,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.21.7';
+const MK_VERSION='2026.12.21.8';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
@@ -10091,6 +10143,31 @@ respaldoDeVersion();
  box.innerHTML=`<div class="li"><span>Activar funciones Beta<small>Herramientas experimentales: vídeo de fondo, plantillas nuevas y pruebas del iPhone. Pueden cambiar o fallar.</small></span><input type="checkbox" class="sw2" id="betaT" aria-label="Activar funciones Beta" ${betaActiva()||globalThis.MK_DEV?'checked':''} ${globalThis.MK_DEV?'disabled':''}></div>`;
  legal.parentNode.insertBefore(lb,legal.previousElementSibling);legal.parentNode.insertBefore(box,legal.previousElementSibling);
  $('#betaT').onchange=e=>{try{localStorage.setItem('mk_beta',e.target.checked?'1':'0')}catch(er){}toast(e.target.checked?'Funciones Beta activadas. La app se recarga…':'Funciones Beta desactivadas. La app se recarga…');setTimeout(()=>location.reload(),1200)}})();
+
+/* ================= MIS DATOS: borrar todo, y restos de proyectos eliminados con versiones anteriores ================= */
+async function borrarExportados(antesDe){try{if(!(navigator.storage&&navigator.storage.getDirectory))return;const dir=await navigator.storage.getDirectory(),L=[];
+  for await(const [n] of dir.entries()){const m=/^mk-export-(\d+)/.exec(n);if(m&&+m[1]<antesDe)L.push(n)}for(const n of L)try{await dir.removeEntry(n)}catch(e){}}catch(e){}}
+borrarExportados(Date.now()-3600e3);   /* vídeos temporales de sesiones anteriores: ya se compartieron o descargaron */
+async function borrarTodo(){
+  if(st.playing)stopAll();clearTimeout(saveTimer);for(let i=0;i<50&&saving;i++)await new Promise(r=>setTimeout(r,100));
+  saveProject=async()=>{};CURRENT=null;dirty=false;   /* desde aquí nada puede volver a guardarse */
+  await LocalStore.vaciar();await vdbOp('readwrite',s=>s.clear());await borrarExportados(Infinity);
+  const U=MK.Usuario,id=U.actual&&U.actual.id;MK.Borrado.clavesAjustes(Object.keys(localStorage),id,U.COMPARTIDAS).forEach(k=>localStorage.removeItem(k));
+}
+(function(){const legal=$('#legal');if(!legal)return;const lb=document.createElement('p');lb.className='label';lb.textContent='Mis datos';const box=document.createElement('div');box.className='list';box.id='misDatos';
+ box.innerHTML='<button class="li" type="button" id="datRestos" hidden><span>Borrar restos de proyectos eliminados<small id="datRestosN"></small></span><span class="chev">›</span></button><button class="li" type="button" id="datTodo"><span style="color:var(--danger)">Borrar todos mis datos<small>Proyectos, grabaciones, pianos, ajustes y progreso de este navegador</small></span><span class="chev">›</span></button>';
+ const antes=legal.previousElementSibling;legal.parentNode.insertBefore(lb,antes);legal.parentNode.insertBefore(box,antes);
+ const contar=async()=>{try{const m=MK.Borrado.huerfanos(await LocalStore.docs());$('#datRestos').hidden=!m.size;$('#datRestosN').textContent=m.size===1?'Queda la copia interna de 1 proyecto':`Quedan copias internas de ${m.size} proyectos`;return m}catch(e){return new Map()}};
+ contar();document.querySelectorAll('[data-go="menu"]').forEach(b=>b.addEventListener('click',contar));
+ $('#datRestos').onclick=async()=>{const m=await contar();if(!m.size)return;
+  sheet(`<h3>¿Borrar estos restos?</h3><p>Son copias internas de proyectos que ya no están en Mis piezas:</p><p style="max-height:30vh;overflow:auto">${[...m.values()].map(t=>'· '+esc(t)).join('<br>')}</p><p>No se puede deshacer. Tus proyectos actuales no cambian.</p><button class="cta" type="button" id="datRestosSi" style="background:var(--danger);color:#fff">Borrar restos</button>`);
+  $('#datRestosSi').onclick=async()=>{$('#datRestosSi').disabled=true;try{await borrarProyectos(k=>m.has(MK.Borrado.piezaDe(k)));closeSheet();toast('Restos borrados.')}catch(e){closeSheet();toast('No se pudieron borrar ('+((e&&(e.message||e.name))||'error')+').')}contar()}};
+ $('#datTodo').onclick=()=>{const u=MK.Usuario&&MK.Usuario.actual,n=PIECES.length;
+  sheet(`<h3>¿Borrar todos mis datos?</h3><p>Se borrarán de este navegador ${n===1?'tu <b>único proyecto</b>':`tus <b>${n} proyectos</b>`}, con sus grabaciones, vídeos de fondo, pianos calibrados, ajustes y progreso de Aprender${u?` del perfil <b>${esc(u.nombre)}</b>`:''}. <b>No se puede deshacer.</b></p><p>Si algo te importa, descarga antes su copia de seguridad (Estudio → ⋯). Los archivos que ya descargaste ${u?'y los demás perfiles ':''}no se tocan. Cierra otras pestañas de Mont Keys.</p><label class="label" for="datPal">Escribe BORRAR para confirmar</label><input class="inp" id="datPal" autocomplete="off" autocapitalize="characters" spellcheck="false"><button class="cta" type="button" id="datSi" disabled style="background:var(--danger);color:#fff">Borrar todo</button>`);
+  const listo=()=>$('#datPal').value.trim().toUpperCase()==='BORRAR';$('#datPal').oninput=()=>{$('#datSi').disabled=!listo()};
+  $('#datSi').onclick=async()=>{if(!listo())return;if(converting){toast('Espera a que termine la conversión de notas y vuelve a intentarlo.');return}$('#datSi').disabled=true;$('#datSi').textContent='Borrando…';
+   try{await borrarTodo();toast('Tus datos se han borrado.');setTimeout(()=>location.reload(),900)}catch(e){toast('No se pudo borrar todo ('+((e&&(e.message||e.name))||'error')+'). Recarga la página y vuelve a intentarlo.');$('#datSi').textContent='Borrar todo'}}};
+})();
 
 /* ================= PERFIL POR ENLACE PERSONAL (src/nucleo/usuario.js separa los datos; aquí solo se muestra) ================= */
 (function(){const U=typeof MK!=='undefined'&&MK.Usuario;if(!U)return;
