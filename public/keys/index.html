@@ -3296,8 +3296,8 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
     const colorPista = k => (E.pistas && E.pistas[k] && E.pistas[k].color) || (MK.INSTRUMENTOS && MK.INSTRUMENTOS[k] && MK.INSTRUMENTOS[k].color) || N.R;
     const colorDe = n => n.color || (N.colorPor === 'pista' && (pistaDe(n) !== 'piano' || (E.pistas && E.pistas.piano && E.pistas.piano.color)) ? colorPista(pistaDe(n)) : (n.h === 'L' ? N.L : N.R));
 
-    // rejilla de compases (opcional)
-    if (op.rejilla && op.rejilla.beats) { op.rejilla.beats.forEach((bt, i) => { const y = hit - (bt - t) * pps; if (y < 0 || y > hit) return; const bar = i % op.rejilla.meter === 0; g.fillStyle = bar ? 'rgba(255,255,255,.20)' : 'rgba(255,255,255,.07)'; g.fillRect(0, y - (bar ? 1 : .5) * dpr, Lw, bar ? 1.6 * dpr : dpr); if (bar) textoLogico(g, M, String(i / op.rejilla.meter + 1), 4 * dpr, y - 3 * dpr, { fillStyle: 'rgba(255,255,255,.35)', font: `500 ${9 * dpr}px Inter,sans-serif`, textAlign: 'left', textBaseline: 'alphabetic' }); }); }
+    // rejilla de compases (opcional); rejillaAlfa (0–1) la hace más transparente
+    if (op.rejilla && op.rejilla.beats) { const ra = op.rejillaAlfa == null ? 1 : op.rejillaAlfa; g.save(); g.globalAlpha *= ra; op.rejilla.beats.forEach((bt, i) => { const y = hit - (bt - t) * pps; if (y < 0 || y > hit) return; const bar = i % op.rejilla.meter === 0; g.fillStyle = bar ? 'rgba(255,255,255,.20)' : 'rgba(255,255,255,.07)'; g.fillRect(0, y - (bar ? 1 : .5) * dpr, Lw, bar ? 1.6 * dpr : dpr); if (bar) textoLogico(g, M, String(i / op.rejilla.meter + 1), 4 * dpr, y - 3 * dpr, { fillStyle: 'rgba(255,255,255,.35)', font: `500 ${9 * dpr}px Inter,sans-serif`, textAlign: 'left', textBaseline: 'alphabetic' }); }); g.restore(); }
 
     // notas visibles: desde t - duración máxima hasta t + look
     const i0 = primeroDesde(prep.orden, t - prep.maxDur - .01), activas = {};
@@ -6729,7 +6729,8 @@ function frame(now){
   for(const r of ripples)r.age+=dt;
   sparks=sparks.filter(s=>s.age<s.life);ripples=ripples.filter(r=>r.age<.7);
   lastT=t;
-  if(!$('#v-studio').hidden){if(st.vbg&&typeof MK!=='undefined'&&MK.Visual)MK.Visual.sincronizarVideo(st.vbg,t,st.playing);geo=(typeof MK!=='undefined'&&MK.Visual&&st.tab!=='edit'&&!st.motorLegado)?MK.Visual.render(sg,stage.width,stage.height,escenaApp(PREV.NIV[PREV.niv].cal&&st.calidadEfectos!=='baja'?{calidad:PREV.NIV[PREV.niv].cal}:undefined),t,{ta:st.playing?t:time,dpr:prevDpr(),rejilla:(st.gridLines&&GRID)?GRID:null,foco:st.focus||null,ocultas:st.hide||{}}):render(sg,stage.width,stage.height,{t,cfg:cfgNow(),time,fxLive:true,edit:st.tab==='edit',sel,gridLines:true,selSet:typeof selSet!=='undefined'?selSet:null,rect:typeof rect!=='undefined'?rect:null,focus:st.focus||null,lane:(typeof drag2!=='undefined'&&drag2&&drag2.moved&&drag2.mode==='move')?drag2.n.p:(typeof addHover!=='undefined'?addHover:null)});}
+  if(!$('#v-studio').hidden){if(st.vbg&&typeof MK!=='undefined'&&MK.Visual)MK.Visual.sincronizarVideo(st.vbg,t,st.playing);geo=(typeof MK!=='undefined'&&MK.Visual&&st.tab!=='edit'&&!st.motorLegado)?MK.Visual.render(sg,stage.width,stage.height,escenaApp(PREV.NIV[PREV.niv].cal&&st.calidadEfectos!=='baja'?{calidad:PREV.NIV[PREV.niv].cal}:undefined),t,{ta:st.playing?t:time,dpr:prevDpr(),rejilla:(st.gridLines&&GRID)?GRID:null,rejillaAlfa:.4,   /* en Notas las líneas se ven enteras; fuera de la edición, suaves */
+    foco:st.focus||null,ocultas:st.hide||{}}):render(sg,stage.width,stage.height,{t,cfg:cfgNow(),time,fxLive:true,edit:st.tab==='edit',sel,gridLines:true,selSet:typeof selSet!=='undefined'?selSet:null,rect:typeof rect!=='undefined'?rect:null,focus:st.focus||null,lane:(typeof drag2!=='undefined'&&drag2&&drag2.moved&&drag2.mode==='move')?drag2.n.p:(typeof addHover!=='undefined'?addHover:null)});}
   $('#scrub').value=Math.round(t/DUR*1000);
   $('#time').textContent=`${fmt(t)} / ${fmt(DUR)}`;
   requestAnimationFrame(frame);
@@ -9680,7 +9681,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.21.2';
+const MK_VERSION='2026.12.21.3';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
