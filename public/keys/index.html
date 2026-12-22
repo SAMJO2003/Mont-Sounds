@@ -6715,7 +6715,10 @@ function sizeStage(){const r=stage.getBoundingClientRect(),d=prevDpr();stage.wid
 new ResizeObserver(sizeStage).observe(stage);
 
 let t0=0, wall0=0;
-function frame(now){
+/* un error al dibujar un fotograma no puede parar la pantalla: se anota y se sigue con el siguiente */
+let erroresCuadro=0;
+function frame(now){try{cuadro(now)}catch(e){if(erroresCuadro++<5)console.error('fotograma',e)}finally{requestAnimationFrame(frame)}}
+function cuadro(now){
   const time=now/1000;prevMedir(now);
   if(st.playing){st.t=(ac&&RELOJ0!=null)?t0+Math.max(-.2,ac.currentTime-RELOJ0-latSalida()-AV_MS/1000):t0+(performance.now()-wall0)/1000;if(st.t>=DUR){stopAll();st.t=0;}}
   const t=st.t;
@@ -6733,7 +6736,6 @@ function frame(now){
     foco:st.focus||null,ocultas:st.hide||{}}):render(sg,stage.width,stage.height,{t,cfg:cfgNow(),time,fxLive:true,edit:st.tab==='edit',sel,gridLines:true,selSet:typeof selSet!=='undefined'?selSet:null,rect:typeof rect!=='undefined'?rect:null,focus:st.focus||null,lane:(typeof drag2!=='undefined'&&drag2&&drag2.moved&&drag2.mode==='move')?drag2.n.p:(typeof addHover!=='undefined'?addHover:null)});}
   $('#scrub').value=Math.round(t/DUR*1000);
   $('#time').textContent=`${fmt(t)} / ${fmt(DUR)}`;
-  requestAnimationFrame(frame);
 }
 const fmt=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
 requestAnimationFrame(frame);
@@ -6801,17 +6803,28 @@ async function rebuildAudio(){
   const keepOrig=origBuf;
   try{if(old)old.close()}catch(e){}
   try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
-  await ensureAudio();if(keepOrig&&!origBuf)origBuf=keepOrig;watchCtx();
-  try{await ac.resume()}catch(e){}
+  const listo=ensureAudio();   /* el contexto nuevo ya existe: se arranca aquí mismo, dentro del toque (iOS lo exige) */
+  const arranque=ac.resume();watchCtx();await listo;if(keepOrig&&!origBuf)origBuf=keepOrig;
+  await conLimite(arranque,1200);
   try{if(typeof mixUI==='function')mixUI()}catch(e){}
 }
-async function wakeAudio(){
-  if(!ac){await ensureAudio();watchCtx()}
-  if(!IS_IOS){if(ac.state!=='running'){try{await ac.resume()}catch(e){}}needRebuild=false;return}
-  if(needRebuild&&!micBusy){await rebuildAudio();return}
-  if(ac.state!=='running'){try{await Promise.race([ac.resume(),new Promise(r=>setTimeout(r,500))])}catch(e){}
-    if(ac.state!=='running'&&!micBusy)await rebuildAudio()}
-}
+const conLimite=(p,ms)=>Promise.race([Promise.resolve(p).catch(()=>{}),new Promise(r=>setTimeout(r,ms))]);   /* en iOS resume() puede no contestar nunca */
+/* ¿avanza de verdad el reloj del audio? Tras la hoja de compartir, iOS puede decir «running» con el reloj congelado */
+async function relojVivo(ms){const c=ac;if(!c)return false;const a=c.currentTime,fin=performance.now()+ms;
+  while(ac===c&&performance.now()<fin){if(c.currentTime>a)return true;await new Promise(r=>setTimeout(r,15))}return ac===c&&c.currentTime>a}
+/* un solo despertar a la vez: varios toques seguidos comparten el mismo (antes se cerraban el audio unos a otros) */
+let despertando=null;
+function wakeAudio(){
+  if(EXPORTANDO)return Promise.resolve();
+  if(despertando){if(ac&&ac.state!=='running')try{ac.resume().catch(()=>{})}catch(e){}return despertando}
+  return despertando=despertarAudio().finally(()=>{despertando=null})}
+async function despertarAudio(){
+  if(!ac){const listo=ensureAudio();try{ac.resume().catch(()=>{})}catch(e){}watchCtx();await listo}
+  if(!IS_IOS){if(ac.state!=='running')await conLimite(ac.resume(),1500);needRebuild=false;return}
+  if(needRebuild&&!micBusy)await rebuildAudio();
+  else if(ac.state!=='running')await conLimite(ac.resume(),500);
+  if(micBusy||(ac.state==='running'&&await relojVivo(400)))return;
+  await rebuildAudio();await relojVivo(1200)}
 if(navigator.mediaDevices&&navigator.mediaDevices.addEventListener)navigator.mediaDevices.addEventListener('devicechange',()=>{if(IS_IOS&&ac&&!micBusy)needRebuild=true});
 function activeTracks(){const set=new Set();for(const n of notes){const k=n.inst||'piano';if(!(st.im&&st.im[k]))set.add(k)}return Math.max(1,set.size)}
 function applyMix(){if(!ac)return;master.gain.value=1.1;if(PG)PG.gain.value=sonando('piano')?1:0;if(PANP)PANP.set(st.pan||0);if(busG)busG.gain.value=1/Math.sqrt(activeTracks());if(!(typeof fxBusy==='function'&&fxBusy('piano','rev'))){wet.gain.value=st.reverb*1.4*st.vol;dry.gain.value=(1-st.reverb*.35)*st.vol}if(!(typeof fxBusy==='function'&&fxBusy('piano','bri')))toneF.frequency.value=900*Math.pow(18,st.bright)}
@@ -6829,7 +6842,8 @@ function voice(n,when,o){
   live.push(...nodes);
 }
 async function play(){
-  await ensureAudio(); await wakeAudio();
+  if(ac||!IS_IOS)await ensureAudio();await wakeAudio();
+  if(IS_IOS&&!micBusy&&!(await relojVivo(300))){needRebuild=true;stopAll();toast('El iPhone tiene el sonido ocupado. Toca ▶ otra vez.');throw new Error('audio parado')}
   stopNodes(); applyMix();
   const now=ac.currentTime+.06;
   if(st.piano==='orig'&&!origBuf&&!grabacionPianoLista())st.piano=pianoRespaldo();
@@ -6843,7 +6857,7 @@ async function play(){
 function stopNodes(){if(typeof MK!=='undefined'&&MK.planificador)MK.planificador.detener();for(const n of live){try{n.stop?n.stop():n.disconnect()}catch(e){}}live=[]}
 function stopAll(){stopNodes();st.playing=false;setPlayIcon()}
 function setPlayIcon(){$('#playIc').innerHTML=st.playing?'<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>':'<path d="M7 4l13 8-13 8z"/>';$('#playBtn').setAttribute('aria-label',st.playing?'Pausa':'Reproducir')}
-$('#playBtn').onclick=()=>{st.playing?stopAll():play()};
+$('#playBtn').onclick=()=>{st.playing?stopAll():Promise.resolve(play()).catch(e=>console.warn('play',e))};
 $('#scrub').oninput=e=>{const was=st.playing;stopAll();st.t=e.target.value/1000*DUR;lastT=st.t;if(was)play()};
 function restartIfPlaying(){if(st.playing){stopAll();play()}}
 
@@ -8838,7 +8852,7 @@ function setAudioSession(type){try{if(navigator.audioSession)navigator.audioSess
 function unlockIOS(){if(iosUnlocked)return;iosUnlocked=true;setAudioSession('playback');
   if(IS_IOS&&!navigator.audioSession){try{silentEl=document.createElement('audio');silentEl.src=silentWavURL();silentEl.loop=true;silentEl.setAttribute('playsinline','');silentEl.volume=.01;const p=silentEl.play();if(p&&p.catch)p.catch(()=>{iosUnlocked=false})}catch(e){iosUnlocked=false}}
   if(ac)try{ac.resume()}catch(e){}}
-function healAudio(){if(!ac||micBusy)return;if(!IS_IOS){if(ac.state==='suspended')try{ac.resume()}catch(e){}return}if(needRebuild||ac.state!=='running'){if(st.playing&&needRebuild)stopAll();wakeAudio()}}
+function healAudio(){if(!ac||micBusy||EXPORTANDO)return;if(!IS_IOS){if(ac.state==='suspended')try{ac.resume()}catch(e){}return}if(needRebuild||ac.state!=='running'){if(st.playing&&needRebuild)stopAll();wakeAudio()}}
 ['pointerup','touchend'].forEach(ev=>document.addEventListener(ev,healAudio,{capture:true,passive:true}));
 document.addEventListener('visibilitychange',()=>{if(IS_IOS&&!document.hidden&&ac&&ac.state!=='running'&&!micBusy)needRebuild=true});
 ['pointerup','touchend','click'].forEach(ev=>document.addEventListener(ev,unlockIOS,{capture:true,passive:true}));
@@ -9106,7 +9120,8 @@ async function exportarConMediaRecorder(W,H,m,esc,o,onp,cancelado,T0){
 }
 
 /* E4: menú Compartir del sistema; si no se puede, descarga normal */
-async function compartirODescargar(archivos){
+async function compartirODescargar(archivos){try{return await _compartir(archivos)}finally{if(IS_IOS&&ac&&!micBusy)needRebuild=true}}   /* iOS puede dejar el audio congelado: el siguiente toque lo estrena */
+async function _compartir(archivos){
  const fs=archivos.map(a=>new File([a.blob],a.nombre,{type:a.blob.type}));
  if(navigator.canShare&&navigator.share){try{if(navigator.canShare({files:fs})){await navigator.share({files:fs});return 'compartido'}}catch(e){if(e&&e.name==='AbortError')return 'cancelado'}}
  for(const a of archivos){const el=document.createElement('a');el.href=URL.createObjectURL(a.blob);el.download=a.nombre;document.body.appendChild(el);el.click();setTimeout(()=>{URL.revokeObjectURL(el.href);el.remove()},60000)}
@@ -9681,7 +9696,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.21.3';
+const MK_VERSION='2026.12.21.4';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
