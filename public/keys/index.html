@@ -5269,6 +5269,50 @@ self.onmessage=async e=>{
   if (typeof module !== 'undefined') module.exports = MK.Entrada;
 })();
 
+/* ==== nucleo/microfono.js ==== */
+/* Mont Keys · Qué hacer cuando el micrófono no arranca.
+   Recibe el error y el navegador, y devuelve un título y pasos en lenguaje sencillo. No toca la grabación.
+   La web no puede saber si falta el permiso de la página o el del teléfono: se muestran los dos, primero el más rápido. */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis, MK = G.MK = G.MK || {};
+  /* navegador · dentro: abierto dentro de otra app (Instagram, WhatsApp…), donde el micrófono suele estar bloqueado */
+  function navegador(ua) {
+    ua = String(ua || ''); const android = /Android/i.test(ua), ios = !android && /iPhone|iPad|iPod/.test(ua);
+    const dentro = /Instagram|FBAN|FBAV|FB_IAB|WhatsApp|Line\//.test(ua) || (android && /; wv\)/.test(ua));
+    const nombre = /SamsungBrowser/.test(ua) ? 'Samsung Internet' : /EdgA?\/|EdgiOS/.test(ua) ? 'Edge' : /Firefox|FxiOS/.test(ua) ? 'Firefox' : /Chrome|CriOS/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'tu navegador';
+    return { android, ios, dentro, nombre };
+  }
+  function tipo(error) {
+    const n = String(error && error.name || ''), m = String(error && error.message || '');
+    if (n === 'NotAllowedError' || n === 'SecurityError') return /dismiss/i.test(m) ? 'cerrado' : 'permiso';
+    if (n === 'NotReadableError' || n === 'AbortError') return 'ocupado';
+    if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'falta';
+    return 'otro';
+  }
+  function ayuda(error, ua) {
+    const N = navegador(ua), t = tipo(error), b = x => '<b>' + x + '</b>', R = (titulo, pasos, nota) => ({ tipo: t, titulo, pasos, nota: nota || '' });
+    if (t === 'cerrado') return R('Falta darle permiso al micrófono.', [`Toca otra vez ${b('Grabar')}.`, `Cuando pregunte, elige ${b('Permitir')}.`]);
+    if (t === 'ocupado') return R('El micrófono está ocupado por otra app.', ['Cierra la otra app (llamada, grabadora, asistente de voz…).', `Toca otra vez ${b('Grabar')}.`]);
+    if (t === 'falta') return R('No encontré un micrófono disponible.', ['Si usas uno externo, desconéctalo y vuelve a conectarlo.', `Toca otra vez ${b('Grabar')}.`]);
+    if (t === 'otro') return R('No se pudo empezar a grabar.', ['Recarga la página.', `Toca otra vez ${b('Grabar')}.`]);
+    if (N.dentro) return R('Aquí no se puede usar el micrófono.', ['Has abierto Mont Keys dentro de otra app.', `Copia tu enlace y pégalo en ${b(N.ios ? 'Safari' : 'Chrome')}.`, `Toca ${b('Grabar')} y elige ${b('Permitir')}.`]);
+    if (N.android) {
+      const sitio = N.nombre === 'Samsung Internet' ? `${b('☰')} › ${b('Ajustes')} › ${b('Sitios web y descargas')} › ${b('Permisos de sitios')} › ${b('Micrófono')}: permite montsounds.com.`
+        : N.nombre === 'Chrome' ? `En Chrome: ${b('⋮')} › ${b('Configuración')} › ${b('Configuración de sitios')} › ${b('Micrófono')}: actívalo y permite montsounds.com.`
+          : `En ${N.nombre}, abre los permisos de la página y permite el micrófono.`;
+      return R(`${N.nombre === 'tu navegador' ? 'Tu navegador' : N.nombre} no tiene permiso para usar el micrófono.`, [
+        `Abre los ${b('Ajustes del teléfono')} › ${b('Aplicaciones')} › ${b(N.nombre)} › ${b('Permisos')} › ${b('Micrófono')} › ${b('Permitir')}.`,
+        'Vuelve aquí y recarga la página.', `Toca ${b('Grabar')} y elige ${b('Permitir')}.`],
+      `¿Sigue igual? ${sitio} Los nombres pueden cambiar un poco según el teléfono.`);
+    }
+    if (N.ios) return N.nombre === 'Safari'
+      ? R('Safari no tiene permiso para usar el micrófono.', [`Abre ${b('Ajustes')} › ${b('Apps')} › ${b('Safari')} › ${b('Micrófono')} y elige ${b('Preguntar')} o ${b('Permitir')}.`, 'Vuelve aquí y recarga la página.', `Toca ${b('Grabar')} y elige ${b('Permitir')}.`])
+      : R(`${N.nombre === 'tu navegador' ? 'Tu navegador' : N.nombre} no tiene permiso para usar el micrófono.`, [`Abre ${b('Ajustes')} › ${b('Apps')} › ${b(N.nombre)} y activa ${b('Micrófono')}.`, 'Vuelve aquí y recarga la página.', `Toca ${b('Grabar')} y elige ${b('Permitir')}.`]);
+    return R('El micrófono no tiene permiso.', ['Toca el icono que hay junto a la dirección de la página y permite el micrófono.', 'Recarga la página.', `Toca otra vez ${b('Grabar')}.`], 'Revisa también los permisos de micrófono de tu ordenador.');
+  }
+  MK.Microfono = { navegador, tipo, ayuda };
+})();
+
 /* ==== nucleo/perfiles.js ==== */
 /* Mont Keys · Perfiles acústicos de instrumento (Fase 3 · T8).
    Un perfil describe CÓMO SUENA un instrumento concreto en un sitio concreto (afinación, ruido, dinámica, ataques,
@@ -7816,7 +7860,7 @@ function getMic(){const md=navigator.mediaDevices;return md.getUserMedia({audio:
   if(typeof audioErrs!=='undefined')audioErrs.push('micrófono (1er intento): '+err.name+(err.message?': '+err.message:''));
   return md.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}).catch(()=>md.getUserMedia({audio:true}))})}
 function micStart(box,q,onDone,opt){
-  const msg=q('msg');msg.textContent='';
+  const msg=q('msg');msg.textContent='';msg.style.cssText='';
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){msg.innerHTML='Este navegador no deja usar el micrófono aquí. Usa <b>Elegir una grabación</b>.';return}
   const p0=ensureAudio();try{ac.resume()}catch(e){}
   q('go').disabled=true;q('go').lastChild.textContent='Pidiendo permiso del micrófono…';
@@ -7842,12 +7886,9 @@ function micStart(box,q,onDone,opt){
       onDone({x:r.getChannelData(0),sr:SR,dur:n/ac.sampleRate,origSr:ac.sampleRate,ch:1,xo:xa,sro:ac.sampleRate})}
     q('stop').onclick=finish;
   }).catch(err=>{q('go').disabled=false;q('go').lastChild.textContent=opt.label||'Grabar';
-    micBusy=false;const and=/Android/i.test(navigator.userAgent);const det=((err&&err.name)||'Error')+(err&&err.message?': '+err.message:'');audioErrs.push('micrófono: '+det);
-    const perm=err&&(err.name==='NotAllowedError'||err.name==='SecurityError');const busy=err&&(err.name==='NotReadableError'||err.name==='AbortError');const none=err&&(err.name==='NotFoundError'||err.name==='OverconstrainedError');
-    msg.innerHTML=(perm?'El micrófono no tiene permiso. ':busy?'El micrófono está ocupado por otra app (llamada, grabadora, asistente de voz…). ':none?'No encontré un micrófono disponible. ':'No se pudo empezar a grabar. ')+
-      (perm?(and?'En Chrome toca el candado junto a la dirección › <b>Permisos</b> › <b>Micrófono</b> › Permitir, y recarga la página. Revisa también Ajustes del teléfono › Apps › Chrome › Permisos › Micrófono.':'Revisa en Ajustes › Safari › Micrófono que esté permitido para esta página e inténtalo otra vez.'):
-       busy?'Cierra la otra app e inténtalo otra vez.':'Inténtalo otra vez.')+
-      `<br><small style="opacity:.7">Detalle técnico: ${det.replace(/</g,'&lt;')}</small>`;try{msg.style.cssText+=';display:block;padding:10px 12px;border-radius:10px;background:rgba(239,107,107,.14);border:1px solid rgba(239,107,107,.5)';msg.scrollIntoView({behavior:'smooth',block:'center'})}catch(e){}toast('No se pudo grabar · '+det)});
+    micBusy=false;const det=((err&&err.name)||'Error')+(err&&err.message?': '+err.message:'');audioErrs.push('micrófono: '+det);
+    const ay=MK.Microfono.ayuda(err,navigator.userAgent);
+    msg.innerHTML=`<b style="display:block;margin-bottom:6px;font-size:15px">${ay.titulo}</b><ol style="margin:0;padding-left:20px;display:grid;gap:6px">${ay.pasos.map(x=>`<li>${x}</li>`).join('')}</ol>${ay.nota?`<p style="margin:8px 0 0">${ay.nota}</p>`:''}<small style="display:block;margin-top:8px;opacity:.7">Detalle técnico: ${det.replace(/</g,'&lt;')}</small>`;try{msg.style.cssText+=';display:block;padding:10px 12px;border-radius:10px;background:rgba(239,107,107,.14);border:1px solid rgba(239,107,107,.5)';msg.scrollIntoView({behavior:'smooth',block:'center'})}catch(e){}toast('No se pudo grabar · '+det)});
 }
 const MIC_FILE={name:'Micrófono',type:'audio/pcm',size:0};
 
@@ -10268,7 +10309,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.22.1';
+const MK_VERSION='2026.12.22.2';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
