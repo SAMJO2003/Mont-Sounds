@@ -1644,6 +1644,7 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
   const listo = im => !!im && im.complete !== false && (im.naturalWidth || im.width) > 0;
   function skinListo(S) { const I = S && S.img; return !!(I && I.blancas && I.blancas.length && I.blancas.every(listo) && listo(I.negra) && (!S.marco || listo(I.marco))); }
   function blancasEntre(LO, HI) { let n = 0; for (let p = LO; p <= HI; p++) if (!NEGRAS.has(((p % 12) + 12) % 12)) n++; return Math.max(1, n); }
+  const MARCO_MIN = .028;                            // grosor mínimo de la barra (parte del ancho): de lejos el marco no se afina hasta perder su dibujo
   /* medidas del teclado con marco: el marco ocupa los laterales y la parte inferior, nunca la superior */
   function geometriaSkin(S, Lw, Lh, LO, HI) {
     const n = blancasEntre(LO, HI), Mc = S.marco, hu = S.huelgo != null ? S.huelgo : .1;
@@ -1651,7 +1652,7 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
     if (Mc) {
       const I = Mc.interior, ladoSrc = Math.max(I.izq, Mc.ancho - I.der), barraSrc = Mc.alto - I.barra, gr = Mc.grosor || .9, c = Mc.columnas;
       ww = Lw / (n + 2 * (gr * ladoSrc / barraSrc + hu));
-      s = Math.min(ww * gr / barraSrc, Lh * .07 / barraSrc, Lw * .96 / (c[0] + (c[2] - c[1]) + (Mc.ancho - c[3])));   // escala uniforme: el logo no se deforma
+      s = Math.min(Math.max(ww * gr, Lw * MARCO_MIN) / barraSrc, Lh * .07 / barraSrc, Lw * .96 / (c[0] + (c[2] - c[1]) + (Mc.ancho - c[3])));   // escala uniforme: el logo no se deforma
       lado = s * ladoSrc; barra = s * barraSrc;
       ww = (Lw - 2 * lado) / (n + 2 * hu);
     } else ww = Lw / n;
@@ -1704,7 +1705,18 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
     c = { k, A, B, top, tintes: new Map() }; capasSkin.unshift(c); if (capasSkin.length > 3) capasSkin.pop();
     return c;
   }
-  /* marco por segmentos: extremos y logo a escala fija, tramos lisos estirados. La misma cuenta dibuja la máscara de grietas. */
+  /* Llena un hueco de ancho «hueco» con un tramo de ancho «largo» sin estirarlo: el dibujo avanza, rebota como en un espejo y
+     vuelve a avanzar. Empieza y termina en los mismos bordes de siempre, así que todas las uniones coinciden.
+     Devuelve [desde, hasta] (0..1 del tramo; si desde > hasta, va reflejado). Hasta un 15 % de diferencia se estira. */
+  function rebotes(hueco, largo) {
+    if (!(largo > 0) || hueco <= largo * 1.15) return [[0, 1]];
+    const extra = (hueco / largo - 1) / 2, vueltas = Math.max(1, Math.ceil(extra - .075)), a = Math.min(1, extra / vueltas), r = [];
+    /* cada vuelta retrocede «a» del tramo; las vueltas se reparten a lo largo para que no se repita siempre la misma zona */
+    let p = 0;
+    for (let i = 0; i < vueltas; i++) { const hasta = Math.min(1, a + (1 - a) * (i + 1) / (vueltas + 1)); r.push([p, hasta]); r.push([hasta, hasta - a]); p = hasta - a; }
+    r.push([p, 1]); return r;
+  }
+  /* marco por segmentos: extremos y logo a escala fija, tramos lisos repetidos con rebotes. La misma cuenta dibuja la máscara de grietas. */
   function marcoPorSegmentos(a, im, S, G, Lw, Lh, horiz) {
     const Mc = S.marco, kx = (im.naturalWidth || im.width) / Mc.ancho, s = G.s, c4 = Mc.columnas, f = Mc.filas;
     const y0 = G.hit - G.kh * .14, y1 = Lh, alto = y1 - y0;
@@ -1717,8 +1729,11 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
       pieza(a, im, c4[3] * kx, sy * kx, (Mc.ancho - c4[3]) * kx, sh * kx, Lw - wr, dy, wr, dh);
     }
     const [sy, sh, dy, dh] = filas[2];
-    pieza(a, im, c4[0] * kx, sy * kx, (c4[1] - c4[0]) * kx, sh * kx, wl - .5, dy, xc - wl + 1, dh);
-    pieza(a, im, c4[2] * kx, sy * kx, (c4[3] - c4[2]) * kx, sh * kx, xc + wc - .5, dy, Lw - wr - xc - wc + 1, dh);
+    const tramo = (c0, c1, x0, x1) => {
+      const largo = (c1 - c0) * s, R = rebotes(x1 - x0, largo), tot = R.reduce((q, r) => q + Math.abs(r[1] - r[0]), 0), e = (x1 - x0) / tot; let x = x0;
+      for (const [d, h] of R) { const w = Math.abs(h - d) * e; pieza(a, im, (c0 + Math.min(d, h) * (c1 - c0)) * kx, sy * kx, Math.abs(h - d) * (c1 - c0) * kx, sh * kx, x - .5, dy, w + 1, dh, h < d); x += w; }
+    };
+    tramo(c4[0], c4[1], wl, xc); tramo(c4[2], c4[3], xc + wc, Lw - wr);
     pieza(a, im, c4[1] * kx, sy * kx, (c4[2] - c4[1]) * kx, sh * kx, xc, dy, wc, dh);
     a.restore();
     return { y0, logo: { x: xc, y: y1 - d2, w: wc, h: d2 }, lado: wl };
@@ -3868,7 +3883,7 @@ globalThis.MK_INSTRUMENTOS_MUESTRAS=[{"_formato":"mont-keys-instrumento-2","id":
     return { ...escena, fondo: { ...P.fondo }, ambiente: P.ambiente.map(a => ({ ...a })), notas: { ...(escena.notas || {}), ...P.notas }, impacto: { ...P.impacto } };
   }
 
-  MK.Visual = { geometriaSkin, skinListo, render, preparar, VISTAS, registro, sincronizarVideo, prepararFotograma, tiempoVideo, PLANTILLAS, aplicarPlantilla, FONDOS: Object.keys(FONDOS), AMBIENTES: Object.keys(AMB), hojasPorNota, densidad, teclado, hash, encuadre, fuerzaNota, envolventeDivina, PREDET_DIVINA, energiaMusical, PREDET_PULSO, PREDET_CRISTAL, energiaLenta, nivelMusical, PREDET_MAGMA, PREDET_MAGMA_NOTA, PREDET_RESONANCIA, PREDET_FLORECER, PREDET_ESQUIRLAS, PREDET_ECO, PREDET_PRISMA_NOTA, PREDET_COLUMNA, PREDET_MAREA, PREDET_PERLAS, PREDET_CORRIENTE, PREDET_BURBUJEO, PREDET_CORAL, PREDET_LIQUIDO_NOTA, PREDET_DESPERTAR, PREDET_FORMACION, PREDET_SISMO, PREDET_RUNAS, PREDET_ORBITA, PREDET_GEOMANTICA, PREDET_ANCESTRAL, PREDET_MINERAL_NOTA };
+  MK.Visual = { rebotes, geometriaSkin, skinListo, render, preparar, VISTAS, registro, sincronizarVideo, prepararFotograma, tiempoVideo, PLANTILLAS, aplicarPlantilla, FONDOS: Object.keys(FONDOS), AMBIENTES: Object.keys(AMB), hojasPorNota, densidad, teclado, hash, encuadre, fuerzaNota, envolventeDivina, PREDET_DIVINA, energiaMusical, PREDET_PULSO, PREDET_CRISTAL, energiaLenta, nivelMusical, PREDET_MAGMA, PREDET_MAGMA_NOTA, PREDET_RESONANCIA, PREDET_FLORECER, PREDET_ESQUIRLAS, PREDET_ECO, PREDET_PRISMA_NOTA, PREDET_COLUMNA, PREDET_MAREA, PREDET_PERLAS, PREDET_CORRIENTE, PREDET_BURBUJEO, PREDET_CORAL, PREDET_LIQUIDO_NOTA, PREDET_DESPERTAR, PREDET_FORMACION, PREDET_SISMO, PREDET_RUNAS, PREDET_ORBITA, PREDET_GEOMANTICA, PREDET_ANCESTRAL, PREDET_MINERAL_NOTA };
 })();
 
 /* ==== catalogo/catalogo.js ==== */
@@ -10558,7 +10573,7 @@ async function bancoAbrir(){
      (piezas, pianos, ajustes) a «respaldo_version/<versión anterior>/…», antes de tocar nada. Los audios no cambian.
    - Funciones Beta: herramientas experimentales (panel con vídeo de fondo, plantillas y pruebas del iPhone),
      claramente identificadas y desactivadas por defecto en la versión publicada. */
-const MK_VERSION='2026.12.27.5';
+const MK_VERSION='2026.12.27.6';
 function betaActiva(){try{return localStorage.getItem('mk_beta')==='1'}catch(e){return false}}
 async function respaldoDeVersion(){let prev=null;try{prev=localStorage.getItem('mk_version_vista')}catch(e){}
  if(prev===MK_VERSION)return;
