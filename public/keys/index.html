@@ -37,17 +37,13 @@ h1{font:400 clamp(43px,9.4vw,104px)/1.06 Cinzel,Georgia,serif;letter-spacing:.07
 .boton.otro{background:rgba(10,13,10,.5);color:var(--marfil);box-shadow:inset 0 0 0 1px rgba(242,239,228,.5)}.boton.otro:hover{background:rgba(28,74,53,.75)}
 .estado{border:1px solid rgba(198,163,99,.55);color:#e2cf9f;background:rgba(10,13,10,.5);cursor:default}.estado i{width:8px;height:8px;border-radius:50%;background:var(--bronce);animation:late 3.2s ease-in-out infinite}
 .js .nace{opacity:0;animation:nace 1.3s var(--sale) forwards;animation-delay:calc(var(--n)*.16s + .55s)}
-/* ---- tráiler ---- */
-.cine{position:relative;padding:40px 0 0}
-.marco{display:block;position:relative;width:100%;border:0;padding:0;background:none;color:var(--marfil);cursor:pointer;font:inherit}
-.marco img{display:block;width:100%;height:clamp(300px,45vw,680px);object-fit:cover;-webkit-mask-image:linear-gradient(transparent,#000 20%,#000 78%,transparent);mask-image:linear-gradient(transparent,#000 20%,#000 78%,transparent);filter:brightness(.68);transition:filter 1s}.marco:hover img{filter:brightness(.88)}
-.toca{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:18px;text-shadow:0 2px 22px #000,0 0 6px rgba(0,0,0,.7)}
-.disco{width:92px;height:92px;border-radius:50%;display:grid;place-items:center;background:rgba(10,13,10,.62);box-shadow:inset 0 0 0 1.5px var(--marfil),0 0 60px rgba(198,163,99,.35);transition:transform .7s var(--sale)}.marco:hover .disco{transform:scale(1.07)}.disco svg{width:27px;height:27px;margin-left:5px}
-.toca span{font-size:clamp(28px,4vw,44px);line-height:1.1}
-dialog{border:0;padding:0;background:transparent;max-width:none;max-height:none;width:100%;height:100%;color:var(--marfil)}dialog::backdrop{background:rgba(6,9,7,.95)}
-.sala{height:100%;display:grid;grid-template-rows:auto 1fr;justify-items:center;padding:calc(8px + env(safe-area-inset-top)) 12px calc(14px + env(safe-area-inset-bottom));gap:8px}
-.mandos{display:flex;gap:10px;justify-content:space-between;width:min(100%,560px)}.mandos button{min-height:46px;padding:0 20px;border-radius:24px;border:1px solid var(--linea);background:var(--piedra);color:var(--marfil);font:600 18px Cormorant,Georgia,serif;cursor:pointer}
-.sala video{min-height:0;height:100%;max-width:100%;aspect-ratio:9/16;border-radius:14px;background:none}
+/* ---- tráiler, dentro de la página ---- */
+.escena{display:grid;gap:44px;justify-items:center;align-items:center;width:100%}
+.trailer{position:relative;width:min(100%,370px);aspect-ratio:9/16;border-radius:20px;box-shadow:0 0 0 1px rgba(198,163,99,.5),0 0 90px rgba(28,74,53,.75),0 30px 80px rgba(0,0,0,.6)}
+.trailer video{display:block;width:100%;height:100%;border-radius:20px;background:var(--noche);object-fit:cover}.trailer video:fullscreen{object-fit:contain;border-radius:0}
+#ver{position:absolute;inset:0;width:100%;border:0;background:none;color:var(--marfil);cursor:pointer;border-radius:20px}#ver[hidden]{display:none}
+#ver svg{position:absolute;left:50%;top:76%;box-sizing:border-box;width:84px;height:84px;margin:-42px;padding:28px 25px 28px 31px;border-radius:50%;background:rgba(10,13,10,.66);box-shadow:inset 0 0 0 1.5px var(--marfil),0 0 50px rgba(198,163,99,.4);transition:transform .7s var(--sale)}#ver:hover svg{transform:scale(1.08)}
+@media(min-width:960px){.escena{grid-template-columns:minmax(0,1fr) auto;gap:clamp(40px,6vw,100px);max-width:1200px}.trailer{width:auto;height:min(78svh,720px)}h1{font-size:clamp(56px,6.4vw,88px)}}
 /* ---- capacidades ---- */
 .obra{max-width:1120px;margin:0 auto;padding:clamp(80px,11vw,150px) 24px 40px}
 .obra h2{font-size:clamp(35px,7.6vw,88px);line-height:1.02;text-align:center;margin-bottom:clamp(54px,8vw,96px)}
@@ -66,16 +62,17 @@ footer{border-top:1px solid var(--linea);padding:28px 24px calc(40px + env(safe-
 </style></head><body><a class="saltar" href="#contenido">Skip to content</a>
 <main id="contenido">
 <section class="apertura"><div class="bosque"></div><canvas id="luz" aria-hidden="true"></canvas>
-<div class="centro">
+<div class="escena"><div class="centro">
 <p class="presenta nace" style="--n:0">MONT SOUNDS PRESENTS</p>
 <img class="logo nace" style="--n:1" src="/keys/portada/logo.webp" width="520" height="323" alt="">
 <h1 class="nace" style="--n:2">MONT KEYS</h1>
 <p class="lema nace" style="--n:4">Every creation begins with a note.</p>
 <p class="dice nace" style="--n:5">Transform the music you play into editable notes, compositions and visual experiences.</p>
 <p class="cuando nace" style="--n:6">FREE PUBLIC BETA<b>January 1, 2027</b></p>
-<div class="botones nace" style="--n:7"><p class="estado"><i></i>COMING JANUARY 1, 2027</p><button class="boton" type="button" data-trailer><svg viewBox="0 0 12 14" aria-hidden="true"><path d="M0 0l12 7-12 7z" fill="currentColor"/></svg>WATCH OFFICIAL TRAILER</button></div>
+<div class="botones nace" style="--n:7"><p class="estado"><i></i>COMING JANUARY 1, 2027</p></div>
+</div>
+<div class="trailer nace" style="--n:5"><video id="video" playsinline controls preload="none" poster="/keys/portada/poster.jpg" src="/keys/portada/trailer.mp4" aria-label="Mont Keys official trailer, 50 seconds, with sound"></video><button type="button" id="ver" aria-label="Play the official trailer, 50 seconds, with sound" hidden><svg viewBox="0 0 12 14" aria-hidden="true"><path d="M0 0l12 7-12 7z" fill="currentColor"/></svg></button></div>
 </div></section>
-<section class="cine" aria-label="Official trailer"><button class="marco" type="button" data-trailer aria-label="Play the official trailer, 50 seconds, with sound"><img loading="lazy" src="/keys/portada/mundos.webp" srcset="/keys/portada/mundos-m.webp 1200w, /keys/portada/mundos.webp 2400w" sizes="100vw" width="2400" height="1100" alt=""><div class="toca"><div class="disco"><svg viewBox="0 0 12 14" aria-hidden="true"><path d="M0 0l12 7-12 7z" fill="currentColor"/></svg></div><span>The official trailer</span></div></button></section>
 <section class="obra"><h2 class="asoma">Play. Capture. Create.</h2><div class="rejilla">
 <article class="pieza asoma"><img loading="lazy" src="/keys/portada/notas.webp" width="900" height="750" alt="A sound wave turning into notes"><h3>Musical Note Recognition</h3><p>Play your instrument. Mont Keys listens and writes down the notes it hears.</p></article>
 <article class="pieza asoma"><img loading="lazy" src="/keys/portada/editor.webp" width="900" height="828" alt="Notes above a keyboard in the Mont Keys editor, with one note selected"><h3>Music Composition &amp; Editing</h3><p>Move a note, reshape it, add another. Then build your piece track by track.</p></article>
@@ -85,13 +82,10 @@ footer{border-top:1px solid var(--linea);padding:28px 24px calc(40px + env(safe-
 <section class="cierre asoma"><h2>The first note is almost here.</h2><p>Mont Keys is not open yet. The free public beta begins on January 1, 2027, right here.</p><p class="estado"><i></i>COMING JANUARY 1, 2027</p></section>
 </main>
 <footer><span>Mont Sounds — Nature becomes music.</span><a href="/">Visit Mont Sounds</a><a href="/politica-de-privacidad">Privacy</a></footer>
-<dialog id="sala" aria-label="Mont Keys official trailer"><div class="sala"><div class="mandos"><button type="button" id="entera">Full screen</button><button type="button" id="cerrar">Close</button></div><video id="video" controls playsinline preload="none" data-poster="/keys/portada/poster.jpg" src="/keys/portada/trailer.mp4"></video></div></dialog>
 <script>(function(){
-var d=document,q=function(s){return d.querySelector(s)},v=q('#video'),s=q('#sala');d.documentElement.classList.add('js');
-/* tráiler: solo se descarga y suena cuando alguien lo pide */
-d.querySelectorAll('[data-trailer]').forEach(function(b){b.onclick=function(){if(!v.poster)v.poster=v.dataset.poster;s.showModal();d.body.style.overflow='hidden';var p=v.play();if(p)p.catch(function(){})}});
-q('#cerrar').onclick=function(){s.close()};s.onclick=function(e){if(e.target.className==='sala')s.close()};s.addEventListener('close',function(){v.pause();d.body.style.overflow=''});
-q('#entera').onclick=function(){var w=function(){if(v.webkitEnterFullscreen)v.webkitEnterFullscreen()};if(v.requestFullscreen){var p=v.requestFullscreen();if(p&&p.catch)p.catch(w)}else w()};
+var d=document,q=function(s){return d.querySelector(s)},v=q('#video');d.documentElement.classList.add('js');
+/* tráiler: está en la página, pero solo se descarga y suena cuando alguien lo pide */
+var b=q('#ver');b.hidden=false;v.controls=false;b.onclick=function(){v.controls=true;var p=v.play();if(p)p.catch(function(){});v.focus()};v.addEventListener('play',function(){v.controls=true;b.hidden=true});
 /* aparición al bajar */
 var A=[].slice.call(d.querySelectorAll('.asoma'));if('IntersectionObserver' in window){var o=new IntersectionObserver(function(L){L.forEach(function(x){if(x.isIntersecting){x.target.classList.add('ya');o.unobserve(x.target)}})},{rootMargin:'0px 0px -8% 0px'});A.forEach(function(x){o.observe(x)})}else A.forEach(function(x){x.classList.add('ya')});
 /* cuenta atrás: solo informa, nunca abre la app */
@@ -101,14 +95,19 @@ var L=q('#luz'),g=L.getContext('2d'),W,H,R=Math.min(2,devicePixelRatio||1),P=[],
 function mide(){W=L.clientWidth;H=L.clientHeight;L.width=W*R;L.height=H*R;g.setTransform(R,0,0,R,0,0)}
 function azar(a,b){return a+Math.random()*(b-a)}
 function halo(x,y,r,k,a){var z=g.createRadialGradient(x,y,0,x,y,r);z.addColorStop(0,'rgba('+k+','+a+')');z.addColorStop(1,'rgba('+k+',0)');g.fillStyle=z;g.fillRect(x-r,y-r,r*2,r*2)}
-function pinta(t){var dt=Math.min(.05,(t-ult)/1000);ult=t;g.clearRect(0,0,W,H);g.globalCompositeOperation='lighter';var agua=H*.9;
+function pinta(t){var dt=Math.min(.05,(t-ult)/1000);ult=t;g.clearRect(0,0,W,H);g.globalCompositeOperation='lighter';var agua=H-46;
  P.forEach(function(p){p.x+=Math.sin(t/2600+p.f)*p.v*dt*9;p.y-=p.v*dt*8;if(p.y<-10){p.y=H+10;p.x=azar(0,W)}halo(p.x,p.y,p.r*5,p.k,p.a*(.55+.45*Math.sin(t/900+p.f)))});
- if(t>prox){var a=n?(Math.random()<.5?azar(.04,.2):azar(.8,.96)):.5;F.push({x:W*a,y:-90,h:azar(46,120),v:n?azar(120,190):H*.95,k:col[n%3]});n++;prox=t+azar(1500,3200)}
- F=F.filter(function(f){f.y+=f.v*dt;var z=g.createLinearGradient(0,f.y-f.h,0,f.y);z.addColorStop(0,'rgba('+f.k+',0)');z.addColorStop(1,'rgba('+f.k+',.85)');g.fillStyle=z;g.beginPath();if(g.roundRect)g.roundRect(f.x-2.5,f.y-f.h,5,f.h,3);else g.rect(f.x-2.5,f.y-f.h,5,f.h);g.fill();halo(f.x,f.y-4,26,f.k,.35);if(f.y<agua)return true;O.push({x:f.x,k:f.k,e:0});for(var i=0;i<4;i++)P.push(luciernaga(f.x+azar(-30,30),agua));if(P.length>64)P.splice(0,4);return false});
+ /* notas que caen: bloques en carriles de piano, blancas anchas y negras estrechas; al llegar al agua se van hundiendo */
+ if(t>prox){var u=W<700?22:30,T=Math.floor(W/u),lado=W<960?[[0,.3],[.7,1]]:[[0,.11],[.555,.625],[.94,1]],l=lado[Math.floor(azar(0,lado.length))],i=Math.floor(n?azar(T*l[0],T*l[1]):T*(W<960?.5:.59)),neg=n&&[0,1,3,4,5].indexOf(i%7)>=0&&Math.random()<.4;
+  if(!F.some(function(f){return Math.abs(f.i-i)<2&&f.y-f.h<30})){F.push({i:i,x:(i+(neg?1:.5))*u,y:0,w:u*(neg?.56:.84),h:n?[52,52,84,84,130,190][Math.floor(azar(0,6))]:84,v:n?W<700?105:125:H*.6,k:col[n%3]});n++}prox=t+azar(420,1100)}
+ F=F.filter(function(f){f.y+=f.v*dt;var x=f.x-f.w/2,y=f.y-f.h,toca=f.y>=agua;g.save();g.globalAlpha=W<960?.55:1;g.beginPath();g.rect(0,0,W,agua);g.clip();
+  var z=g.createLinearGradient(0,y,0,f.y);z.addColorStop(0,'rgba('+f.k+',.5)');z.addColorStop(1,'rgba('+f.k+',.2)');g.fillStyle=z;g.strokeStyle='rgba('+f.k+',.95)';g.lineWidth=1.5;
+  g.beginPath();if(g.roundRect)g.roundRect(x,y,f.w,f.h,5);else g.rect(x,y,f.w,f.h);g.fill();g.strokeStyle='rgba('+f.k+',.1)';g.lineWidth=11;g.stroke();g.lineWidth=5;g.strokeStyle='rgba('+f.k+',.2)';g.stroke();g.strokeStyle='rgba('+f.k+',.95)';g.lineWidth=1.5;g.stroke();g.fillStyle='rgba(255,255,255,.4)';g.fillRect(x+4,y+4,1.5,f.h-8);g.restore();
+  if(toca){halo(f.x,agua,34,f.k,.6);if(!f.o){f.o=1;O.push({x:f.x,k:f.k,e:0});for(var i=0;i<3;i++)P.push(luciernaga(f.x+azar(-24,24),agua));if(P.length>64)P.splice(0,3)}}return y<agua});
  O=O.filter(function(o){o.e+=dt/2.6;for(var j=0;j<3;j++){var u=o.e*1.3-j*.15;if(u<=0||u>=1)continue;g.strokeStyle='rgba('+o.k+','+.5*(1-u)*(1-u)+')';g.lineWidth=1.4;g.beginPath();g.ellipse(o.x,agua,20+u*Math.min(W*.4,340),(20+u*Math.min(W*.4,340))*.13,0,0,7);g.stroke()}return o.e<1});
- if(!quieto&&visto&&!d.hidden)requestAnimationFrame(pinta);else corre=false}
+ if(!quieto&&visto&&!d.hidden&&v.paused)requestAnimationFrame(pinta);else corre=false}
 function luciernaga(x,y){return {x:x,y:y,v:azar(.6,2.2),r:azar(.8,2.4),a:azar(.25,.8),f:azar(0,6),k:col[Math.floor(azar(0,3))]}}
 var corre=true;function sigue(){if(!corre&&!quieto){corre=true;ult=performance.now();requestAnimationFrame(pinta)}}
-mide();for(var i=0;i<36;i++)P.push(luciernaga(azar(0,W),azar(0,H)));addEventListener('resize',function(){if(L.clientWidth!==W||Math.abs(L.clientHeight-H)>120)mide()});d.addEventListener('visibilitychange',sigue);
+mide();for(var i=0;i<36;i++)P.push(luciernaga(azar(0,W),azar(0,H)));var M=function(){if(L.clientWidth!==W||Math.abs(L.clientHeight-H)>4)mide()};addEventListener('resize',M);if(window.ResizeObserver)new ResizeObserver(M).observe(L);d.addEventListener('visibilitychange',sigue);v.addEventListener('pause',sigue);v.addEventListener('ended',sigue);
 if('IntersectionObserver' in window)new IntersectionObserver(function(x){visto=x[0].isIntersecting;if(visto)sigue()}).observe(L);prox=quieto?1e12:0;requestAnimationFrame(function(t){ult=t;pinta(t)})})()</script>
 </body></html>
