@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en" data-l="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mont Keys — Public Beta 2027 | Mont Sounds</title>
+<meta name="description" content="Play your instrument and see your music. Mont Keys turns sound into notes you can edit, hear, share as video and print. Free public beta.">
+<meta property="og:title" content="Mont Keys — Public Beta 2027"><meta property="og:description" content="Play your instrument. See your music. Free public beta."><meta property="og:type" content="website"><meta property="og:url" content="https://www.montsounds.com/keys/beta"><meta property="og:image" content="https://www.montsounds.com/keys/portada/compartir.jpg"><meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#0a0d0a">
+<style>
+@font-face{font-family:Cormorant;src:url(/keys/portada/cormorant-garamond-latin.woff2) format("woff2");font-weight:300 700;font-display:swap}
+@font-face{font-family:Inter;src:url(/keys/beta/inter-latin.woff2) format("woff2");font-weight:400 600;font-display:swap}
+:root{--fondo:#0a0d0a;--panel:#121712;--texto:#f2efe4;--suave:#b9bbb0;--linea:#2a332a;--oro:#c9a765;--verde:#1c4a35}
+*{box-sizing:border-box}html{scroll-behavior:smooth;background:var(--fondo)}
+body{margin:0;background:radial-gradient(ellipse 90% 700px at 50% 0,#1c4a3566,transparent 75%),var(--fondo);color:var(--texto);font:400 17px/1.6 Inter,system-ui,sans-serif;overflow-x:hidden}
+[data-l=en] [lang=es],[data-l=es] [lang=en]{display:none!important}
+.c{max-width:1080px;margin:0 auto;padding:0 22px}
+header{display:flex;justify-content:space-between;align-items:center;padding:18px 0}
+header a{color:var(--suave);text-decoration:none;font-size:15px}
+#idioma{background:none;border:1px solid var(--linea);border-radius:22px;color:var(--texto);font:500 14px Inter,sans-serif;padding:0 16px;min-height:44px;cursor:pointer}
+h1,h2{font-family:Cormorant,Georgia,serif;font-weight:500;line-height:1.08;text-wrap:balance;margin:0}
+h1{font-size:clamp(46px,8vw,84px)}h2{font-size:clamp(32px,5vw,48px);margin-bottom:22px}h3{font-size:18px;font-weight:600;margin:0 0 6px}
+p{margin:0 0 14px;max-width:62ch}.suave{color:var(--suave)}
+.hero{display:grid;gap:36px;padding:26px 0 72px;align-items:center}
+.sello{color:var(--oro);font-size:15px;margin-bottom:14px}
+.boton{display:inline-flex;align-items:center;justify-content:center;min-height:54px;padding:0 30px;border-radius:28px;background:var(--texto);color:#10150f;font-weight:600;text-decoration:none;transition:background .2s}
+.boton:hover{background:#fff}a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--oro);outline-offset:4px}
+video{width:100%;max-width:340px;aspect-ratio:9/16;border-radius:22px;display:block;margin:0 auto;background:#000;border:1px solid var(--linea)}
+section{padding:64px 0;border-top:1px solid var(--linea)}
+.pasos{display:grid;gap:44px}.paso{display:grid;gap:18px}.paso img{width:100%;max-width:300px;height:auto;border-radius:20px;border:1px solid var(--linea);margin:0 auto;display:block}
+.tabla{border-top:1px solid var(--linea)}.fila{display:grid;gap:2px;padding:14px 0;border-bottom:1px solid var(--linea)}.fila b{font-weight:600}
+details{border-bottom:1px solid var(--linea)}summary{cursor:pointer;padding:16px 0;font-weight:600;min-height:44px}details p{color:var(--suave)}
+.final{text-align:center;padding:84px 0}.final p{margin-inline:auto}footer{border-top:1px solid var(--linea);padding:26px 0 44px;color:var(--suave);font-size:15px}footer a{color:var(--texto)}
+@media(min-width:760px){.hero{grid-template-columns:1.25fr .75fr;padding:40px 0 90px}.pasos{grid-template-columns:repeat(4,1fr);gap:24px}.fila{grid-template-columns:260px 1fr;gap:20px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style><!-- Contador de visitas (Vercel Analytics, sin cookies). La dirección se recorta: nunca sale lo que va detrás de «?» o «#» -->
+<script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments)};va('beforeSend',function(e){var u=new URL(e.url);e.url=u.origin+u.pathname;return e})</script><script defer src="/_vercel/insights/script.js"></script>
+</head><body><div class="c">
+<header><a href="/">Mont Sounds</a><button id="idioma" type="button">Español</button></header>
+<main>
+<div class="hero"><div>
+<p class="sello">Mont Keys — Public Beta 2027</p>
+<h1><span lang="en">Play your instrument. See your music.</span><span lang="es">Toca tu instrumento. Mira tu música.</span></h1>
+<p style="margin:22px 0 28px" class="suave"><span lang="en">Mont Keys listens to what you play and turns it into notes on a screen. Fix them, add instruments, and make a video or a score. It runs in your browser.</span><span lang="es">Mont Keys escucha lo que tocas y lo convierte en notas en la pantalla. Corrígelas, añade instrumentos y crea un vídeo o una partitura. Funciona en tu navegador.</span></p>
+<a class="boton" href="/keys/studio.html"><span lang="en">Try the free beta</span><span lang="es">Prueba la beta gratuita</span></a>
+<p class="suave" style="margin-top:14px;font-size:15px"><span lang="en">No account needed.</span><span lang="es">No hace falta cuenta.</span></p>
+</div><video controls playsinline preload="none" poster="/keys/portada/poster.jpg" src="/keys/portada/trailer.mp4" aria-label="Mont Keys trailer"></video></div>
+
+<section><h2><span lang="en">From sound to score</span><span lang="es">Del sonido a la partitura</span></h2>
+<p class="suave" style="margin-bottom:36px"><span lang="en">These are real screens from the app.</span><span lang="es">Son pantallas reales de la app.</span></p>
+<div class="pasos">
+<div class="paso"><img lang="en" loading="lazy" width="780" height="1688" src="/keys/beta/en-edit.jpg" alt="Notes screen with falling notes over a keyboard"><img lang="es" loading="lazy" width="780" height="1688" src="/keys/beta/es-edit.jpg" alt="Pantalla de notas que caen sobre un teclado"><div><h3><span lang="en">Fix your notes</span><span lang="es">Corrige tus notas</span></h3><p class="suave"><span lang="en">Move, delete or add notes, and change how hard each one is played.</span><span lang="es">Mueve, borra o añade notas y cambia la fuerza de cada una.</span></p></div></div>
+<div class="paso"><img lang="en" loading="lazy" width="780" height="1688" src="/keys/beta/en-sound.jpg" alt="Mixer with volume and pan for each track"><img lang="es" loading="lazy" width="780" height="1688" src="/keys/beta/es-sound.jpg" alt="Mezclador con volumen y posición de cada pista"><div><h3><span lang="en">Build with tracks</span><span lang="es">Compón con pistas</span></h3><p class="suave"><span lang="en">Add virtual instruments and mix them. Some sounds are temporary.</span><span lang="es">Añade instrumentos virtuales y mézclalos. Algunos sonidos son provisionales.</span></p></div></div>
+<div class="paso"><img lang="en" loading="lazy" width="780" height="1688" src="/keys/beta/en-visual.jpg" alt="Crystallum visual collection with frozen crystals"><img lang="es" loading="lazy" width="780" height="1688" src="/keys/beta/es-visual.jpg" alt="Colección visual Crystallum con cristales helados"><div><h3>Mont Elements</h3><p class="suave"><span lang="en">Play inside worlds of fire, ice, water and earth, then export a video.</span><span lang="es">Toca dentro de mundos de fuego, hielo, agua y tierra, y exporta un vídeo.</span></p></div></div>
+<div class="paso"><img lang="en" loading="lazy" width="780" height="1688" src="/keys/beta/en-score.jpg" alt="Sheet music screen"><img lang="es" loading="lazy" width="780" height="1688" src="/keys/beta/es-score.jpg" alt="Pantalla de la partitura"><div><h3><span lang="en">Take it with you</span><span lang="es">Llévatelo</span></h3><p class="suave"><span lang="en">Export MP4 video, WAV audio, MIDI, PDF or MusicXML.</span><span lang="es">Exporta vídeo MP4, audio WAV, MIDI, PDF o MusicXML.</span></p></div></div>
+</div></section>
+
+<section><h2><span lang="en">Where it works</span><span lang="es">Dónde funciona</span></h2>
+<p class="suave"><span lang="en">This is what we have checked so far. Anything else may work, but we have not tried it.</span><span lang="es">Esto es lo que hemos comprobado hasta ahora. Lo demás puede funcionar, pero no lo hemos probado.</span></p>
+<div class="tabla">
+<div class="fila"><b>iPhone · Safari</b><span class="suave"><span lang="en">Used by its creator to edit, play and make videos.</span><span lang="es">Lo usa su creador para editar, reproducir y crear vídeos.</span></span></div>
+<div class="fila"><b>Android · Chrome</b><span class="suave"><span lang="en">Playback tried on a Samsung phone. Recording with the microphone is still being checked.</span><span lang="es">Reproducción probada en un teléfono Samsung. La grabación con micrófono sigue en comprobación.</span></span></div>
+<div class="fila"><b>Mac · Chrome</b><span class="suave"><span lang="en">Checked with automatic tests, including every export format.</span><span lang="es">Comprobado con pruebas automáticas, con todos los formatos de exportación.</span></span></div>
+<div class="fila"><b>Windows · Edge · Firefox · iPad</b><span class="suave"><span lang="en">Not tried yet. If you use one of these, please tell us how it goes.</span><span lang="es">Aún sin probar. Si usas alguno, cuéntanos cómo te va.</span></span></div>
+</div></section>
+
+<section><h2><span lang="en">Your music stays with you</span><span lang="es">Tu música se queda contigo</span></h2>
+<p><span lang="en">Notes are recognised on your own device. Your recordings and projects are saved in your browser, and Mont Sounds does not receive them.</span><span lang="es">Las notas se reconocen en tu propio dispositivo. Tus grabaciones y proyectos se guardan en tu navegador, y Mont Sounds no los recibe.</span></p>
+<p class="suave"><span lang="en">The microphone is only used while you record. If you clear your browser data, your projects are deleted too, so download a backup of the ones you care about. As on any website, our hosting service sees basic technical data such as the IP address. We count visits anonymously with Vercel Analytics, without cookies and with nothing from your music.</span><span lang="es">El micrófono solo se usa mientras grabas. Si borras los datos del navegador, también se borran tus proyectos: descarga una copia de los que te importen. Como en cualquier web, el servicio que la aloja ve datos técnicos básicos, como la dirección IP. Contamos las visitas de forma anónima con Vercel Analytics, sin cookies y sin nada de tu música.</span></p></section>
+
+<section><h2><span lang="en">Questions</span><span lang="es">Preguntas</span></h2>
+<details><summary><span lang="en">Is it free?</span><span lang="es">¿Es gratis?</span></summary><p><span lang="en">The beta is free. Later there may be paid options; we will explain them before anything changes.</span><span lang="es">La beta es gratuita. Más adelante puede haber opciones de pago; las explicaremos antes de cambiar nada.</span></p></details>
+<details><summary><span lang="en">Which instruments can I play?</span><span lang="es">¿Qué instrumentos puedo tocar?</span></summary><p><span lang="en">Piano, with several notes at once. Flute, saxophone, violin and other melodic instruments, one note at a time.</span><span lang="es">Piano, con varias notas a la vez. Flauta, saxofón, violín y otros instrumentos melódicos, una nota cada vez.</span></p></details>
+<details><summary><span lang="en">Will it get every note right?</span><span lang="es">¿Acierta todas las notas?</span></summary><p><span lang="en">No. The room, the microphone and the way you play all matter. That is why you can fix every note.</span><span lang="es">No. Influyen la sala, el micrófono y la forma de tocar. Por eso puedes corregir cada nota.</span></p></details>
+<details><summary><span lang="en">Do I need to know music theory?</span><span lang="es">¿Necesito saber teoría musical?</span></summary><p><span lang="en">No. You can start by playing a few notes, or open one of the examples.</span><span lang="es">No. Puedes empezar tocando unas notas o abriendo un ejemplo.</span></p></details>
+<details><summary><span lang="en">Can I open my projects on another device?</span><span lang="es">¿Puedo abrir mis proyectos en otro dispositivo?</span></summary><p><span lang="en">Yes, with a backup: download it on one device and import it on the other. They do not sync on their own.</span><span lang="es">Sí, con una copia de seguridad: descárgala en uno e impórtala en el otro. No se sincronizan solos.</span></p></details></section>
+
+<div class="final"><h2><span lang="en">Play something. Tell us how it went.</span><span lang="es">Toca algo. Cuéntanos qué tal.</span></h2>
+<p class="suave"><span lang="en">In the app, open Menu and tap “Give feedback”.</span><span lang="es">En la app, abre Menú y toca «Dar mi opinión».</span></p>
+<a class="boton" href="/keys/studio.html" style="margin-top:12px"><span lang="en">Open Mont Keys</span><span lang="es">Abrir Mont Keys</span></a></div>
+</main><footer><a href="/">Mont Sounds</a> · © 2027</footer></div>
+<script>(function(){var h=document.documentElement,b=document.getElementById('idioma'),q=new URLSearchParams(location.search).get('lang'),l=q||(/^es\b/i.test(navigator.language||'')?'es':'en');function p(x){l=x==='es'?'es':'en';h.lang=l;h.dataset.l=l;b.textContent=l==='es'?'English':'Español'}b.onclick=function(){p(l==='es'?'en':'es')};p(l)})()</script>
+</body></html>
